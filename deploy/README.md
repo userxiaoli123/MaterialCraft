@@ -36,7 +36,7 @@ openssl rand -hex 24
 | 配置项 | 示例 | 说明 |
 | --- | --- | --- |
 | `MATERIALCRAFT_DOMAIN` | `materialcraft.your-domain.com` | 真实域名，不带 `https://` |
-| `MATERIALCRAFT_VERSION` | `a1b2c3d` | 建议填写 git commit 短号，便于保留上一版镜像 |
+| `MATERIALCRAFT_VERSION` | `auto` | 自动使用当前 Git commit 短号，旧版本镜像会保留 |
 | `CADDY_CONTAINER` | `code-resume-caddy-1` | 服务器上正在运行的 Caddy 容器名 |
 | `CADDY_NETWORK` | `code-resume_default` | Caddy 所在的 Docker 网络，留空可自动检测 |
 | `CADDY_TLS_CERT` | `/opt/material-craft-caddy-certs/fullchain.pem` | Caddy 容器内看到的证书链路径 |
@@ -82,16 +82,23 @@ volumes:
 
 脚本会完成以下检查与操作：
 
-1. 校验 `.env.production`、强密码、域名和 Caddy 容器。
-2. 校验 Caddy 是否在指定 Docker 网络中，以及证书路径是否已挂载。
-3. 根据 `.env.production` 渲染 Caddy 站点文件。
-4. 执行 `docker compose -f compose.prod.yaml config`。
-5. 构建并启动 `materialcraft-mysql`、`materialcraft-redis`、`materialcraft-api`、`materialcraft-web`。
-6. 等待四项服务全部 `healthy`，并确认 API、Web 与 Caddy 位于同一网络。
+1. 检查工作区是否干净，执行 `git fetch --prune` 和 `git merge --ff-only` 增量拉取当前分支。
+2. 校验 `.env.production`、强密码、域名和 Caddy 容器。
+3. 校验 Caddy 是否在指定 Docker 网络中，以及证书路径是否已挂载。
+4. 根据 `.env.production` 渲染 Caddy 站点文件。
+5. 执行 `docker compose -f compose.prod.yaml config`。
+6. 使用 Docker 构建缓存重新构建并启动 `materialcraft-mysql`、`materialcraft-redis`、`materialcraft-api`、`materialcraft-web`。
+7. 等待四项服务全部 `healthy`，并确认 API、Web 与 Caddy 位于同一网络。
 
 应用容器不映射宿主机端口，只通过共享的 Caddy 网络访问。
 
 默认生成的站点文件是 `deploy/caddy/MaterialCraft.generated.caddy`，该文件已被 `.gitignore` 忽略。最终域名由 `.env.production` 的 `MATERIALCRAFT_DOMAIN` 决定，API 的 `TRUSTED_ORIGIN` 和 Caddy 站点块会使用同一个值。
+
+服务器上的部署目录必须是 Git clone，才能自动拉取代码。若服务器工作区存在未提交修改，脚本会中止更新，避免覆盖现场文件。临时跳过 Git 更新可使用：
+
+```bash
+./deploy/deploy.sh --skip-pull
+```
 
 ## 4. 接入现有 Caddy
 
@@ -156,12 +163,14 @@ docker run --rm \
   alpine tar czf /backup/materialcraft-files-$(date +%F-%H%M).tgz -C /source .
 ```
 
-升级代码后修改 `.env.production` 中的 `MATERIALCRAFT_VERSION`，重新执行 `./deploy/deploy.sh`。旧版本镜像会保留在服务器上。
+服务器 Git clone 直接执行 `./deploy/deploy.sh` 即可。脚本会增量拉取当前分支，按新 commit 自动标记镜像，并复用数据库卷、素材卷和 Docker 构建缓存。旧版本镜像会保留在服务器上。
 
-回滚时把 `MATERIALCRAFT_VERSION` 改回上一版，然后执行：
+回滚时指定上一版 commit 短号，然后执行：
 
 ```bash
-docker compose --env-file .env.production -f compose.prod.yaml up -d --no-build --wait
+MATERIALCRAFT_VERSION=上一版短号 \
+  docker compose --env-file .env.production -f compose.prod.yaml \
+  up -d --no-build --wait
 ```
 
 如果数据结构发生不兼容变更，再同时恢复对应时间的 MySQL 和文件卷备份。Caddy 配置未改变时无需重启 Caddy。

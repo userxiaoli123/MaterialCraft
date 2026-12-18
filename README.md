@@ -149,7 +149,7 @@ A/B 为同一浏览器的独立匿名档案，分别使用有效期 30 天的 Ht
 
 ## 5. 部署、回滚与限制
 
-本地演示使用 `compose.yaml`。已有 Caddy 的服务器使用独立的 `compose.prod.yaml`、[deploy/deploy.sh](deploy/deploy.sh) 和 [服务器部署说明](deploy/README.md)，不占用宿主机 80/443 或现有数据库端口。
+本地演示使用 `compose.yaml`。已有 Caddy 的服务器使用独立的 `compose.prod.yaml`、[deploy/deploy.sh](deploy/deploy.sh) 和 [服务器部署说明](deploy/README.md)。在 Git clone 中执行脚本会先增量拉取当前分支，再使用 Docker 缓存构建部署，不占用宿主机 80/443 或现有数据库端口。
 
 交付时以验收 commit 构建镜像，备份数据库和文件卷，按 MySQL、Java、Web 顺序启动并核查新旧任务。异常时先停写，恢复匹配的上一版镜像和配置，必要时配套恢复数据及文件。详见[发布与回滚步骤](docs/Delivery.md)。
 
