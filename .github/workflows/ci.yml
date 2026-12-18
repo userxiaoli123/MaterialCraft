@@ -1,0 +1,22 @@
+name: MaterialCraft
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        service: [web-check, api-check]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and verify
+        run: docker compose --profile checks run --build --rm ${{ matrix.service }}
+      - name: Diagnostics
+        if: failure()
+        run: docker compose --profile checks ps -a
+      - name: Clean up ephemeral project
+        if: always()
+        run: docker compose --profile checks down -v
