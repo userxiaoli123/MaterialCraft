@@ -1,11 +1,11 @@
-# 将下面站点块加入现有 Caddyfile。不要另起一个占用 80/443 的 Caddy 容器。
-# 替换 materialcraft.example.com 为真实域名。
-# 确认证书文件在 Caddy 容器内可读。默认文件名如下，实际不同时修改路径。
+# 本文件由 deploy/deploy.sh 根据 .env.production 渲染。
+# 不要直接修改生成后的 MaterialCraft.generated.caddy。
+#
 # 校验：docker exec code-resume-caddy-1 caddy validate --config /etc/caddy/Caddyfile
 # 重载：docker exec code-resume-caddy-1 caddy reload --config /etc/caddy/Caddyfile
 
-materialcraft.example.com {
-	tls /opt/material-craft-caddy-certs/fullchain.pem /opt/material-craft-caddy-certs/privkey.pem
+__MATERIALCRAFT_DOMAIN__ {
+	tls "__CADDY_TLS_CERT__" "__CADDY_TLS_KEY__"
 
 	encode zstd gzip
 

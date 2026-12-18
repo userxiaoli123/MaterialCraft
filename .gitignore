@@ -12,4 +12,5 @@ next-env.d.ts
 .verify/
 *.log
 backups/
+deploy/caddy/MaterialCraft.generated.caddy
 MaterialCraft-source.zip
