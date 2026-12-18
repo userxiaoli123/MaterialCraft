@@ -1,0 +1,122 @@
+name: materialcraft-prod
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+x-db: &db
+  image: mysql:8.4
+  command:
+    - --character-set-server=utf8mb4
+    - --collation-server=utf8mb4_0900_bin
+  healthcheck:
+    test:
+      - CMD-SHELL
+      - MYSQL_PWD="$$MYSQL_PASSWORD" mysql -h 127.0.0.1 -u "$$MYSQL_USER" "$$MYSQL_DATABASE" -Nse 'SELECT COUNT(*) FROM material_template' | grep -qx 6
+    interval: 5s
+    timeout: 5s
+    retries: 40
+    start_period: 10s
+
+services:
+  mysql:
+    <<: *db
+    container_name: materialcraft-mysql
+    restart: unless-stopped
+    environment:
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-materialcraft}
+      MYSQL_USER: ${MYSQL_USER:-materialcraft}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?Set MYSQL_PASSWORD in .env.production}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Set MYSQL_ROOT_PASSWORD in .env.production}
+    volumes:
+      - mysql_data:/var/lib/mysql
+      - ./database/init:/docker-entrypoint-initdb.d:ro
+    networks: [backend]
+    logging: *logging
+
+  redis:
+    image: redis:7.4-alpine
+    container_name: materialcraft-redis
+    restart: unless-stopped
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "64mb", "--maxmemory-policy", "noeviction"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 2s
+      retries: 20
+    networks: [backend]
+    logging: *logging
+
+  api:
+    build: ./backend
+    image: materialcraft-api:${MATERIALCRAFT_VERSION:-prod}
+    container_name: materialcraft-api
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 30s
+    depends_on:
+      mysql: {condition: service_healthy}
+      redis: {condition: service_healthy}
+    expose: ["8080"]
+    environment:
+      SPRING_DATA_REDIS_HOST: redis
+      RATE_TRUSTED_PROXY: ${CADDY_CONTAINER:-code-resume-caddy-1}
+      RATE_WINDOW_SECONDS: ${RATE_WINDOW_SECONDS:-60}
+      RATE_DEFAULT: ${RATE_DEFAULT:-120}
+      RATE_IDENTITIES: ${RATE_IDENTITIES:-10}
+      RATE_UPLOAD: ${RATE_UPLOAD:-30}
+      RATE_SUBMIT: ${RATE_SUBMIT:-20}
+      RATE_POLL: ${RATE_POLL:-1200}
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/${MYSQL_DATABASE:-materialcraft}?allowPublicKeyRetrieval=true&sslMode=DISABLED&connectionTimeZone=UTC
+      SPRING_DATASOURCE_USERNAME: ${MYSQL_USER:-materialcraft}
+      SPRING_DATASOURCE_PASSWORD: ${MYSQL_PASSWORD:?Set MYSQL_PASSWORD in .env.production}
+      STORAGE_ROOT: /data/materialcraft
+      COOKIE_SECURE: "true"
+      TRUSTED_ORIGIN: https://${MATERIALCRAFT_DOMAIN:?Set MATERIALCRAFT_DOMAIN in .env.production}
+      ACTIVE_LIMIT_PER_USER: ${ACTIVE_LIMIT_PER_USER:-8}
+      ACTIVE_LIMIT_GLOBAL: ${ACTIVE_LIMIT_GLOBAL:-64}
+      DEMO_ENABLED: ${DEMO_ENABLED:-true}
+      DEMO_STEP_MS: ${DEMO_STEP_MS:-3000}
+    volumes:
+      - material_data:/data/materialcraft
+    networks: [backend, edge]
+    healthcheck:
+      test: ["CMD", "bash", "-ec", "exec 3<>/dev/tcp/127.0.0.1/8080; printf 'GET /internal/ready HTTP/1.0\\r\\n\\r\\n' >&3; grep -q '^HTTP/1[.][01] 200 ' <&3"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 10s
+    logging: *logging
+
+  web:
+    build: ./frontend
+    image: materialcraft-web:${MATERIALCRAFT_VERSION:-prod}
+    container_name: materialcraft-web
+    restart: unless-stopped
+    init: true
+    depends_on:
+      api: {condition: service_healthy}
+    expose: ["3000"]
+    environment:
+      API_INTERNAL_ORIGIN: http://api:8080
+    networks: [backend, edge]
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/').then(r=>process.exit(r.ok?0:1))"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 10s
+    logging: *logging
+
+networks:
+  backend:
+    internal: true
+  edge:
+    external: true
+    name: ${CADDY_NETWORK:-code-resume_default}
+
+volumes:
+  mysql_data:
+  material_data:
