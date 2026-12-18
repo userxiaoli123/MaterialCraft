@@ -14,6 +14,12 @@
 
 API 由 Caddy 直接转发，Caddy 用 `{remote_host}` 覆盖 `X-MC-Client-IP`。Java 只信任 `RATE_TRUSTED_PROXY` 对应的直连 Caddy 容器，因此 Redis 限流仍按真实客户端 IP 生效。
 
+## 为什么没有在 Compose 中再启动 Caddy
+
+服务器上的 Caddy 本身已经是容器，即 `code-resume-caddy-1`，由原有 `code-resume` 项目管理，并长期占用宿主机 `80/443`。如果在 `compose.prod.yaml` 中再启动一个 Caddy，它无法绑定相同端口，还会破坏现有站点。
+
+当前实现让现有 Caddy 继续作为统一入口，只把 MaterialCraft 的 `materialcraft-api` 和 `materialcraft-web` 加入 Caddy 所在 Docker 网络。站点域名、证书路径和导入目录都来自 `.env.production`，部署脚本据此生成最终的 Caddy 站点文件。这样既不修改 `code-resume` 容器，也能让域名只维护一份。
+
 ## 1. 准备配置
 
 在仓库根目录执行：
@@ -33,6 +39,9 @@ openssl rand -hex 24
 | `MATERIALCRAFT_VERSION` | `a1b2c3d` | 建议填写 git commit 短号，便于保留上一版镜像 |
 | `CADDY_CONTAINER` | `code-resume-caddy-1` | 服务器上正在运行的 Caddy 容器名 |
 | `CADDY_NETWORK` | `code-resume_default` | Caddy 所在的 Docker 网络，留空可自动检测 |
+| `CADDY_TLS_CERT` | `/opt/material-craft-caddy-certs/fullchain.pem` | Caddy 容器内看到的证书链路径 |
+| `CADDY_TLS_KEY` | `/opt/material-craft-caddy-certs/privkey.pem` | Caddy 容器内看到的私钥路径 |
+| `CADDY_SITE_OUTPUT` | 留空 | 可选，直接写入 Caddy 已导入的宿主机目录 |
 | `DEMO_ENABLED` | `true` | 验收演示保持 `true`，正式关闭模拟入口时改为 `false` |
 
 `.env.production` 已被 `.gitignore` 忽略，不会进入 Git 或源码压缩包。不要提交真实密码。
@@ -59,7 +68,9 @@ volumes:
   - /opt/material-craft-caddy-certs:/opt/material-craft-caddy-certs:ro
 ```
 
-然后只重建 Caddy 服务，确认证书文件名。站点片段默认使用 `fullchain.pem` 和 `privkey.pem`，实际文件名不同时修改 [MaterialCraft.caddy](caddy/MaterialCraft.caddy)。
+然后只重建 Caddy 服务，确认证书文件名。默认使用 `fullchain.pem` 和 `privkey.pem`，实际文件名不同时直接修改 `.env.production` 中的 `CADDY_TLS_CERT` 和 `CADDY_TLS_KEY`，不需要编辑 Caddy 模板。
+
+`deploy.sh` 会检查这两个路径是否位于 Caddy 容器已挂载的目录下，并在缺失时提示。
 
 站点域名必须与证书 SAN 和 `.env.production` 中的 `MATERIALCRAFT_DOMAIN` 一致。使用静态证书时 Caddy 不会自动续期，证书文件更新后需要重新加载 Caddy。如果现有 Caddy 已为该域名启用自动 HTTPS，可以删除站点块中的 `tls ...` 一行。
 
@@ -72,12 +83,15 @@ volumes:
 脚本会完成以下检查与操作：
 
 1. 校验 `.env.production`、强密码、域名和 Caddy 容器。
-2. 校验 Caddy 是否在指定 Docker 网络中，以及证书目录是否已挂载。
-3. 执行 `docker compose -f compose.prod.yaml config`。
-4. 构建并启动 `materialcraft-mysql`、`materialcraft-redis`、`materialcraft-api`、`materialcraft-web`。
-5. 等待四项服务全部 `healthy`，并确认 API、Web 与 Caddy 位于同一网络。
+2. 校验 Caddy 是否在指定 Docker 网络中，以及证书路径是否已挂载。
+3. 根据 `.env.production` 渲染 Caddy 站点文件。
+4. 执行 `docker compose -f compose.prod.yaml config`。
+5. 构建并启动 `materialcraft-mysql`、`materialcraft-redis`、`materialcraft-api`、`materialcraft-web`。
+6. 等待四项服务全部 `healthy`，并确认 API、Web 与 Caddy 位于同一网络。
 
 应用容器不映射宿主机端口，只通过共享的 Caddy 网络访问。
+
+默认生成的站点文件是 `deploy/caddy/MaterialCraft.generated.caddy`，该文件已被 `.gitignore` 忽略。最终域名由 `.env.production` 的 `MATERIALCRAFT_DOMAIN` 决定，API 的 `TRUSTED_ORIGIN` 和 Caddy 站点块会使用同一个值。
 
 ## 4. 接入现有 Caddy
 
@@ -87,7 +101,15 @@ volumes:
 docker exec code-resume-caddy-1 cat /etc/caddy/Caddyfile > /tmp/code-resume-Caddyfile.backup
 ```
 
-把 [MaterialCraft.caddy](caddy/MaterialCraft.caddy) 中的站点块加入现有 Caddyfile，替换域名和证书文件名。如果现有 Caddyfile 已启用 `import`，也可以把该文件放到导入目录，再在 Caddyfile 中添加对应 `import`。
+如果现有 Caddyfile 已经导入一个宿主机目录，例如宿主机 `/opt/code-resume-caddy/sites` 映射为容器内 `/etc/caddy/sites`，可以在 `.env.production` 设置：
+
+```dotenv
+CADDY_SITE_OUTPUT=/opt/code-resume-caddy/sites/materialcraft.caddy
+```
+
+重新执行 `./deploy/deploy.sh` 后，生成的最终配置会直接出现在 Caddy 导入目录中。首次只需在现有 Caddyfile 增加一次 `import /etc/caddy/sites/materialcraft.caddy`。
+
+如果没有配置 `import` 目录，就把生成的 `deploy/caddy/MaterialCraft.generated.caddy` 内容加入现有 Caddyfile。生成文件已经包含真实域名和证书路径，不需要再手工替换。模板源文件位于 [MaterialCraft.caddy.template](caddy/MaterialCraft.caddy.template)。
 
 校验并热重载，不要重建或停止现有 Caddy：
 
@@ -101,8 +123,9 @@ docker exec code-resume-caddy-1 caddy reload --config /etc/caddy/Caddyfile
 ## 5. 验证
 
 ```bash
-curl -I https://materialcraft.your-domain.com/
-curl -sS https://materialcraft.your-domain.com/api/v1/templates
+DOMAIN="$(sed -n 's/^MATERIALCRAFT_DOMAIN=//p' .env.production | tail -n 1)"
+curl -I "https://$DOMAIN/"
+curl -sS "https://$DOMAIN/api/v1/templates"
 docker compose -f compose.prod.yaml --env-file .env.production ps
 docker logs --tail=100 materialcraft-api
 ```

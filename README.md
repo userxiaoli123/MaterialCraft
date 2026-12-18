@@ -50,7 +50,7 @@ database/init/
   02-seed.sql
 examples/uploads/              演示用 JPEG 和 PNG
 verification/                 可选 Chromium 联调脚本
-deploy/                       服务器部署脚本与 Caddy 站点片段
+deploy/                       服务器部署脚本与 Caddy 配置模板
 .github/workflows/ci.yml
 .env.example
 .env.production.example
