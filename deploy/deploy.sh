@@ -84,7 +84,7 @@ sync_repo
 
 command -v docker >/dev/null 2>&1 || die "未找到 docker"
 docker compose version >/dev/null 2>&1 || die "未找到 docker compose 插件"
-[[ -f "$ENV_FILE" ]] || die "缺少 $ENV_FILE，请从 .env.production.example 复制并填写"
+[[ -f "$ENV_FILE" ]] || die "缺少 ${ENV_FILE}，请从 .env.production.example 复制并填写"
 [[ -f "$COMPOSE_FILE" ]] || die "缺少 $COMPOSE_FILE"
 
 DOMAIN="$(read_env MATERIALCRAFT_DOMAIN)"
