@@ -1,7 +1,7 @@
 FROM node:22-bookworm-slim AS base
 WORKDIR /web
 ENV NEXT_TELEMETRY_DISABLED=1
-COPY package*.json ./
+COPY package*.json .npmrc ./
 RUN --mount=type=cache,target=/root/.npm npm ci --no-audit --no-fund
 COPY . .
 FROM base AS checks
