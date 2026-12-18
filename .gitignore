@@ -1,0 +1,11 @@
+.env
+.DS_Store
+node_modules/
+.next/
+coverage/
+target/
+*.tsbuildinfo
+next-env.d.ts
+.verify/
+*.log
+MaterialCraft-source.zip
