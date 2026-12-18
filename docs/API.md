@@ -26,6 +26,22 @@
 | GET `/tasks/{taskId}` | 私有 | 路径 ID | 200，单个 Task |
 | GET `/tasks/{taskId}/result` | 私有 | 路径 ID | 200，结果图片 |
 
+### 1.1 接口限流
+
+Java 在业务处理前按「客户端 IP + HTTP 方法 + Spring 路由模板」执行 Redis 固定窗口计数。窗口由首次请求开启，默认 60 秒，Lua 原子完成递增和过期设置。`HEAD` 与 `GET` 共享额度，路径中的具体任务 ID 和查询参数不产生新桶。同一出口 IP 下的多个用户共享同一路由额度。
+
+| 路由 | 默认额度 / 60 秒 |
+| --- | ---: |
+| `POST /api/v1/identities` | 10 |
+| `POST /api/v1/assets` | 30 |
+| `POST /api/v1/tasks` | 20 |
+| `GET /api/v1/tasks/{id}` | 1200 |
+| 其他业务路由，逐路由独立 | 120 |
+
+每个受管响应带 `X-RateLimit-Limit`。超过额度返回 429 `RATE_LIMITED` 和 `Retry-After`，剩余秒数向上取整，拒绝请求不延长窗口。Redis 不可用或超时返回 503 `SERVICE_UNAVAILABLE` 和 `Retry-After: 3`，不会执行后续业务写入。`/internal/ready` 的 Redis 探测失败时同样返回 503，后台已受理任务继续由 MySQL 状态推进。
+
+浏览器只能访问同源 Next.js 代理。代理只转发业务白名单头，删除客户端提供的 `X-Forwarded-For` 和 `X-MC-Client-IP`，再以 TCP 连接源地址写入 `X-MC-Client-IP`。Java 仅当直连对端与 `RATE_TRUSTED_PROXY` 匹配时采纳该头，否则使用直连对端地址，且始终不信任 `X-Forwarded-For`。
+
 ## 2. 身份与资源读取（R-10）
 
 首次选择档案调用 `GET /me`，成功返回 `{"id":"u1","expiresAt":"2027-01-17T12:00:00.000Z"}`。没有用过的档案收到 401 后调用 `POST /identities`，返回同结构。Java 生成 32 字节随机凭据，仅以所选档案的 `mc_a` 或 `mc_b` Cookie 返回。设置 HttpOnly、SameSite=Strict、Path=/api/v1、无 Domain，固定有效期 30 天。HTTPS 强制 Secure，仅本机 HTTP 演示可关闭。即使另一档案有效也不得回退使用。
@@ -133,6 +149,6 @@
 | 409 | PROFILE_CHANGED / IDEMPOTENCY_CONFLICT | 清空旧视图并重新核对身份，或提示原提交内容已变化，禁止静默换键重发 |
 | 413 / 415 | FILE_TOO_LARGE / UNSUPPORTED_TYPE | 展示模板大小或格式要求 |
 | 422 | ASSET_INVALID | 标记相关位置需重新上传 |
-| 429 | ACTIVE_LIMIT / RATE_LIMITED | 保留输入，按 Retry-After 秒数提示稍后再试 |
-| 503 | QUEUE_FULL / STORAGE_UNAVAILABLE | 新受理或上传被拒绝，提示稍后重试，保留原提交键 |
-| 500 / 503 | SERVER_ERROR / SERVICE_UNAVAILABLE | 上传可重试，受理结果未知先查历史，查询保留原状态并提示恢复 |
+| 429 | ACTIVE_LIMIT / RATE_LIMITED | 保留输入，按 Retry-After 秒数提示稍后再试，不自动重发提交 |
+| 503 | QUEUE_FULL / STORAGE_UNAVAILABLE / SERVICE_UNAVAILABLE | 新受理或上传被拒绝，接口限流服务不可用时保持原状态，提示稍后重试并保留原提交键 |
+| 500 | SERVER_ERROR | 上传可重试，受理结果未知先查历史，查询保留原状态并提示恢复 |

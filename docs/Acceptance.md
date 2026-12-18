@@ -29,6 +29,7 @@
 - 图片边界样本应是真实可解码图片，含 PNG、JPEG、恰好 5242880 字节及多 1 字节的文件。另备空文件、损坏图、改名伪装的文本和不受支持格式。
 - Java 使用 JUnit、可控延时器、记录调用顺序的步骤替身和存储替身。受理、归属、条件更新与事务回滚应另用隔离 MySQL 验证。通过阻塞点控制进度，避免依赖机器速度或真实长等待。
 - 前端使用 Vitest、React Testing Library、虚拟时钟和可控制返回顺序的请求替身。检查页面文本、按 ID 保存的数据、请求次数和清理动作。真实布局与容器运行采用人工验收。
+- Redis 限流与 Next.js 代理使用隔离 `redis-test`、真实本地 HTTP 上游和流式报文验证，覆盖固定窗口、IP 与路由分组、伪造转发头、故障关闭及二进制响应透传。
 - 后端 B03、B04 以及前端 F01、F02 是核心自动化用例，优先写入 CI。其余用例可按模块采用单元、集成或人工验证，注明采用的方式。
 
 ## 3. 页面、上传与提交
@@ -90,7 +91,7 @@
 
 ## 7. 工程增强验收
 
-下列场景对应[工程边界](Engineering.md)。使用受控时钟、独立数据库连接及可注入故障的文件存储，明确区分服务端状态和用户可见状态。G02、G03、G05 的核心断言随 R-12 进入自动化检查。
+下列场景对应[工程边界](Engineering.md)。使用受控时钟、独立数据库连接及可注入故障的文件存储，明确区分服务端状态和用户可见状态。G02、G03、G05、G07 的核心断言随 R-12 进入自动化检查。
 
 | 编号 | 操作或故障注入 | 验收结果 |
 | --- | --- | --- |
@@ -106,20 +107,23 @@
 | G05-b | 在新历史快照后返回旧查询错误、错误 ID、非法状态组合和失效清理回调 | 历史最新状态保留，异常归属于正确卡片，旧清理回调不关闭新轮询，终态后无遗留计时器 |
 | G06-a | 按个人与全局限制测试最后一个容量名额的并发竞争，满额后重放原单，完成一项后再提交 | 不超上限，分别返回 429 和 503，已有键仍可读取。名额释放后可新建，拒绝时无残留记录 |
 | G06-b | 从 requestId 跟踪一项任务到终态，查看就绪、存活和日志。模拟存储只读 | 能按 taskId 还原阶段和耗时。未就绪时不受理，存活与就绪可区分，历史可查，日志无敏感信息 |
+| G07-a | 将额度设为 2，同一 IP 连续请求同一路由、不同路由和另一 IP，再换任务 ID 与使用 HEAD | 前两次 200，第三次 429 并带 `X-RateLimit-Limit` 与 `Retry-After`。不同路由和 IP 独立，路径 ID 与 HEAD 共享额度，拒绝请求不延长 TTL |
+| G07-b | 经 Web 代理携带变化的 `X-Forwarded-For` 与伪造 `X-MC-Client-IP`；停止 Redis 后请求业务接口和 `/internal/ready`，再恢复 Redis | 代理按 TCP 来源覆盖地址，Java 拒绝非可信对端传入值，伪造头无法拆分额度。Redis 故障返回 503 `SERVICE_UNAVAILABLE` 且就绪探针 503，恢复后返回 200，已受理任务继续执行 |
 
 ## 8. 本地验收记录
 
-2026-12-18 于 macOS 的 Docker Desktop（Linux arm64 容器）完成本轮本地验证。交付方式为目录和源码压缩包，原始目录未初始化 Git。检查使用 Compose 2.40.3 和全新 MySQL 8.4 数据卷。以下结果仅覆盖列出的断言。
+2026-12-18 于 macOS 的 Docker Desktop（Linux arm64 容器）完成本轮本地验证。原始目录未初始化 Git，现已按开发阶段建立本地提交，已推送到远端。检查使用 Compose 2.40.3、MySQL 8.4 数据卷和隔离 Redis 7.4。以下结果仅覆盖列出的断言。
 
 | 版本与环境 | 用例 ID | 源码结论及位置 | 运行结论 | 证据或阻塞原因 | 修正与复验 |
 | --- | --- | --- | --- | --- | --- |
-| api-check | B01–B06、I01、G01–G03、G06 部分路径 | [WorkflowTest.java](../backend/src/test/java/app/materialcraft/WorkflowTest.java) | 13 项通过，无跳过 | 含 3 个失败点、非法迁移、终态保护、回滚、重放、丢失提交确认、用户容量和启动中断清理，Maven verify 产出 JAR | 修正同名导入，队列用例固定测试限额为 4 并先验证已填满 |
-| web-check | P04–P06、F01–F05、G02、G05 部分路径 | [跟踪测试](../frontend/src/features/tasks/tracker.test.ts)、[表单测试](../frontend/src/features/workspace.test.tsx) | 8 项通过 | 迟到结果、请求异常、终态停查、并发上限、重复提交、移除和替换。lint、类型检查、生产构建均通过 | 使用显式 Hook 清理函数消除 lint 警告 |
+| api-check | B01–B06、I01、G01–G03、G06、G07 部分路径 | [WorkflowTest.java](../backend/src/test/java/app/materialcraft/WorkflowTest.java)、[RateLimitTest.java](../backend/src/test/java/app/materialcraft/RateLimitTest.java) | 19 项通过，无跳过 | 13 项覆盖任务、身份、容量和恢复。6 项覆盖 IP 与路由独立、任务 ID 共享额度、HEAD、拒绝不续期、伪造头无效和 Redis 故障 503。Maven verify 产出 JAR | 增加隔离 Redis 后复验全部 19 项通过 |
+| web-check | P04–P06、F01–F05、G02、G05、G07 部分路径 | [跟踪测试](../frontend/src/features/tasks/tracker.test.ts)、[表单测试](../frontend/src/features/workspace.test.tsx)、[代理测试](../frontend/src/features/proxy.test.ts) | 10 项通过 | 原 8 项覆盖任务与表单。新增 2 项覆盖 multipart、Cookie、幂等与演示头转发，伪造来源过滤，Set-Cookie 与二进制响应透传，429/502 错误保持。lint、类型检查、生产构建均通过 | 重建 Next.js 确认 Pages API 代理进入 standalone 产物 |
 | Chromium | P01、P03、P07、F03、F06、I01 部分路径 | [主流程](../verification/flow.cjs) | 通过 | 1440px 桌面模板库、过滤、上传两张图、连续提交、刷新恢复、成功预览与 Esc、切 B、模拟生成失败、375px 无横向溢出 | 重建后再次执行通过 |
 | Chromium | D01、F02、G02、G01 部分路径 | [异常流程](../verification/edge.cjs) | 通过 | 拦截受理响应，首次 202、再次 200，任务 ID 相同。模拟单项 503 后手动恢复，关闭页面重开成功。B 查 A 任务和结果均为 404，身份不符 409 | 重建后再次执行通过 |
-| Docker Compose | E01、E04 | [服务定义](../compose.yaml) | 本地启动通过 | 新卷自动初始化，保留卷重建，mysql、api、web 均 healthy | 改为匹配 HTTP 200 状态码 |
+| 容器限流 | G07-a、G07-b | [限流实现](../backend/src/main/java/app/materialcraft/RateLimits.java)、[同源代理](<../frontend/src/pages/api/v1/[...path].ts>) | 通过 | 经 Web 代理连续发送 121 次请求并变化伪造 IP 头，前 120 次 200，第 121 次 429，limit=120、Retry-After=60，另一路由 200。停止 Redis 后业务接口与 ready 均为 503，恢复后均回到 200 | 测试后清空临时计数并恢复 Redis |
+| Docker Compose | E01、E04 | [服务定义](../compose.yaml) | 本地启动通过 | 新卷自动初始化，保留卷重建，mysql、redis、api、web 均 healthy | 改为匹配 HTTP 200，并增加 Redis 就绪依赖 |
 | 其他 | E02、E03、D02 等尚未实测的分支 | 已提供 CI 和交付材料 | 部分未验证 | 未在远程触发 GitHub Actions，未模拟真实机器断电、磁盘耗尽、数据库长期离线、极限负载和生产回滚。D02 通过调用同一启动恢复逻辑验证 | 未执行的用例仍需独立验证 |
 
 ### 可选浏览器复测
 
-先按 README 使用默认端口启动三项服务。两个脚本需要在含 Node.js、Chromium、中文字体和 playwright-core 1.56.1 的隔离容器中运行。将 verification 挂载到容器的 /work/run，示例目录 examples/uploads 挂载到 /uploads，依赖安装在 /work/node_modules，网络使用 web 容器的网络命名空间。默认浏览器路径为 /usr/bin/chromium，可用 CHROMIUM_PATH 指定。依次在容器内执行 `node /work/run/flow.cjs` 和 `node /work/run/edge.cjs`，流程会创建独立演示档案和任务，截图写到容器 /tmp。首次新档案请求 /me 返回 401 属于正常初始化流程。
+先按 README 使用默认端口启动四项服务。两个脚本需要在含 Node.js、Chromium、中文字体和 playwright-core 1.56.1 的隔离容器中运行。将 verification 挂载到容器的 /work/run，示例目录 examples/uploads 挂载到 /uploads，依赖安装在 /work/node_modules，网络使用 web 容器的网络命名空间。默认浏览器路径为 /usr/bin/chromium，可用 CHROMIUM_PATH 指定。依次在容器内执行 `node /work/run/flow.cjs` 和 `node /work/run/edge.cjs`，流程会创建独立演示档案和任务，截图写到容器 /tmp。首次新档案请求 /me 返回 401 属于正常初始化流程。

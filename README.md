@@ -1,8 +1,8 @@
 # MaterialCraft · 素材制作网站
 
-在项目根目录执行 `docker compose up --build`，待三个服务就绪后打开 [MaterialCraft](http://localhost:3000)。首次使用无需配置密钥。进入「旅行明信片」，从 [examples/uploads](examples/uploads) 选择两张图片，提交后可以继续浏览、再次制作或查看记录。默认每个阶段约 3 秒。
+在项目根目录执行 `docker compose up --build`，待四个服务就绪后打开 [MaterialCraft](http://localhost:3000)。首次使用无需配置密钥。进入「旅行明信片」，从 [examples/uploads](examples/uploads) 选择两张图片，提交后可以继续浏览、再次制作或查看记录。默认每个阶段约 3 秒。
 
-网站以 Java 和 MySQL 执行持久化任务，使用内置样图模拟生成。上传会实际保存到本机数据卷。当前交付为本地源码目录，验收结果及未验证项见[验收记录](docs/Acceptance.md)。
+网站以 Java 和 MySQL 执行持久化任务，使用内置样图模拟生成。上传会实际保存到本机数据卷。当前交付为本地 Git 仓库和源码压缩包，已推送到远端，验收结果及未验证项见[验收记录](docs/Acceptance.md)。
 
 ## 文档导航
 
@@ -22,7 +22,7 @@
 | --- | --- | --- |
 | Web | Node.js 22.24.0、Next.js 16.5.3 App Router、React 19.2.9、TypeScript 5.9.3、npm 10、原生 CSS | frontend/package.json、package-lock.json、Dockerfile |
 | Java API 与执行器 | Java 21、Spring Boot 3.5.16、MyBatis Spring Boot Starter 3.0.5、Maven 3.9.16 | backend/pom.xml、Dockerfile |
-| 持久化 | MySQL 8.4.13、MyBatis、服务端本地卷 | compose.yaml、数据库初始化目录 |
+| 数据与限流 | MySQL 8.4.13、MyBatis、Redis 7.4、服务端本地卷 | compose.yaml、数据库初始化目录 |
 | 检查与交付 | ESLint 9.39.5、Vitest 4.1.12、React Testing Library 16.3.3、JUnit 5、GitHub Actions、Docker Compose 2.40.3 | 前后端依赖、CI 工作流、Compose 配置 |
 
 版本选择参考 [Next.js 安装要求](https://nextjs.org/docs/app/getting-started/installation)、[Next.js 16 与 React](https://nextjs.org/blog/next-16)、[Spring Boot 3.5 系统要求](https://docs.spring.io/spring-boot/3.5/system-requirements.html)和 [MyBatis Starter 兼容表](https://mybatis.org/spring-boot-starter/mybatis-spring-boot-autoconfigure/)。镜像使用系列标签，重新拉取时补丁版本可能变化。
@@ -33,6 +33,7 @@
 frontend/
   src/app/                     路由、页面和布局
   src/features/                身份、模板、上传、任务及测试
+  src/pages/api/v1/            同源 API 代理与客户端来源注入
   src/lib/api.ts               API 类型与请求封装
   package.json
   package-lock.json
@@ -59,11 +60,11 @@ compose.yaml
 
 | 目的 | 命令 |
 | --- | --- |
-| 构建并启动三项服务和初始化数据 | `docker compose up --build` |
+| 构建并启动四项服务和初始化数据 | `docker compose up --build` |
 | 仅构建应用 | `docker compose build web api` |
 | 安装前端依赖、lint、类型检查、测试、构建 | `docker compose --profile checks run --build --rm web-check` |
 | 启动隔离测试库，执行 Java 测试与打包 | `docker compose --profile checks run --build --rm api-check` |
-| 查看就绪状态和日志 | `docker compose ps`、`docker compose logs --tail=100 api` |
+| 查看就绪状态和日志 | `docker compose ps`、`docker compose logs --tail=100 mysql redis api web` |
 | 停止并保留数据 | `docker compose --profile checks down` |
 
 检查服务封装完整步骤，具体 npm、Maven 命令和 CI 触发方式见[工程交付](docs/Delivery.md)。浏览器打开 `http://localhost:3000`，同源 `/api/v1` 由 web 代理至 `http://api:8080/api/v1`。Java 通过 Compose 内部网络连接 `jdbc:mysql://mysql:3306/materialcraft`。浏览器不使用容器服务名。 访问地址请使用 localhost，切换为其他域名或端口时同步设置 TRUSTED_ORIGIN。
@@ -76,7 +77,7 @@ compose.yaml
 | TRUSTED_ORIGIN | http://localhost:3000 | Java 写请求的精确来源，跟随外部访问地址调整 |
 | COOKIE_SECURE | false | 仅限本机 HTTP 演示，HTTPS 环境必须开启 |
 | ACTIVE_LIMIT_PER_USER / ACTIVE_LIMIT_GLOBAL | 8 / 64 | Java 按用户及全局限制排队加运行中的任务数 |
-| API_INTERNAL_ORIGIN | http://api:8080 | web 构建参数，更新后重新构建 |
+| API_INTERNAL_ORIGIN | http://api:8080 | web 运行时 HTTP 上游地址 |
 | MYSQL_DATABASE / MYSQL_USER | materialcraft / material_app | MySQL 初始化、Java 数据源 |
 | MYSQL_PASSWORD | demo_app_only | MySQL 应用账号和 Java 数据源 |
 | MYSQL_ROOT_PASSWORD | demo_root_only | 仅 MySQL 首次初始化 |
@@ -88,6 +89,24 @@ compose.yaml
 Compose 将应用账号与密码分别映射到 `SPRING_DATASOURCE_USERNAME`、`SPRING_DATASOURCE_PASSWORD`。Compose 自带本机演示默认值，允许用本地环境文件覆盖。示例均非真实凭据。
 
 **初始化**　首装空卷按文件名依次建表、写入 3 类 6 个模板。每个模板准备同 ID 的 JPG 封面与结果样图。examples/uploads 包含 3 张合规图片，含 PNG 和 JPEG。首位访客创建独立身份，初始历史为空。再次启动保留 MySQL 和素材卷。旧卷变更走显式迁移，详见[数据设计](docs/Database.md)和 [MySQL 容器说明](https://dev.mysql.com/doc/refman/8.4/en/docker-mysql-more-topics.html)。
+
+### Redis 接口限流
+
+独立 Redis 7.4 仅在容器网络内使用，未映射宿主端口，api-check 使用 redis-test。Java 按客户端 IP、HTTP 方法和 Spring 路由模板分别计数，不按具体任务 ID 或查询参数拆分。窗口由首次请求开启，默认 60 秒，使用 Redis Lua 原子递增和过期。HEAD 与 GET 共享额度，同一出口 IP 下的多个用户共享同一接口额度。
+
+| 环境变量 | 默认值 | 用途 |
+| --- | ---: | --- |
+| RATE_TRUSTED_PROXY | web | API 只信任与该主机名或地址匹配的直连上游传入客户端 IP |
+| RATE_WINDOW_SECONDS | 60 | 窗口秒数 |
+| RATE_IDENTITIES | 10 | POST /identities |
+| RATE_UPLOAD | 30 | POST /assets |
+| RATE_SUBMIT | 20 | POST /tasks |
+| RATE_POLL | 1200 | GET /tasks/{id} |
+| RATE_DEFAULT | 120 | 其他业务接口，每个路由独立 |
+
+修改 .env 后执行 `docker compose up -d api`。Next.js 代理只转发白名单业务头，移除客户端伪造的 `X-Forwarded-For` 和 `X-MC-Client-IP`，再以 TCP 连接源地址写入 `X-MC-Client-IP`。Java 仅当直连对端与 `RATE_TRUSTED_PROXY` 匹配时才采用该值，否则按对端地址计数。
+
+超过额度返回 429 `RATE_LIMITED`、`X-RateLimit-Limit` 和剩余等待秒数，拒绝请求不会延长窗口。Redis 不可用或超时时业务接口返回 503 `SERVICE_UNAVAILABLE`，`/internal/ready` 同时报告未就绪，已受理任务仍由 MySQL 队列继续处理。Redis 不持久化计数，重启后窗口清零。若前置额外代理或 NAT，限流可能看到统一出口地址，需在可信入口处显式配置来源传递。
 
 ## 3. 接口、状态与身份
 
@@ -128,10 +147,10 @@ A/B 为同一浏览器的独立匿名档案，分别使用有效期 30 天的 Ht
 
 交付时以验收 commit 构建镜像，备份数据库和文件卷，按 MySQL、Java、Web 顺序启动并核查新旧任务。异常时先停写，恢复匹配的上一版镜像和配置，必要时配套恢复数据及文件。详见[发布与回滚步骤](docs/Delivery.md)。
 
-- **已完成**　前后端源码、数据库初始化、JPEG 和 PNG 示例、容器、CI 配置与核心测试。本地容器中 13 项 Java 测试、8 项前端测试、lint、类型检查及生产构建通过。
-- **验证范围**　本机容器已运行浏览器联调。未触发远程 Actions，未做生产发布、真实磁盘耗尽或压力测试。持续无法确认事务时执行器暂停领取，需排查数据库与事件一致性后重启。
-- **已知限制**　单实例串行执行，分页历史和有上限的并发跟踪，样图模拟结果。服务重启不续跑，遗留任务记为中断失败。提交支持同键确认，业务步骤不自动重试。保留已登记素材，尚无跨设备账号或容量扩展方案。
-- **取舍**　小规模演示使用数据库队列和轮询，方便按任务核查步骤、减少部署依赖。代价是额外查询和串行等待。关闭浏览器与重启 Java 的行为不同。
+- **已完成**　前后端源码、数据库初始化、JPEG 和 PNG 示例、容器、CI 配置与核心测试。本地容器中 19 项 Java 测试、10 项前端测试、lint、类型检查及生产构建通过，覆盖 Redis 限流和 Next.js 代理转发边界。
+- **验证范围**　本机容器已运行浏览器联调，并验证经由 Web 代理连续请求时 120 次后返回 429、Redis 中断返回 503、恢复后返回 200。未触发远程 Actions，未做生产发布、真实磁盘耗尽或压力测试。持续无法确认事务时执行器暂停领取，需排查数据库与事件一致性后重启。
+- **已知限制**　单实例串行执行，Redis 采用固定窗口且重启会清空计数，分页历史和有上限的并发跟踪，样图模拟结果。服务重启不续跑，遗留任务记为中断失败。提交支持同键确认，业务步骤不自动重试。保留已登记素材，尚无跨设备账号或容量扩展方案。
+- **取舍**　任务队列与状态继续由 MySQL 保存，Redis 只承担短周期限流计数。代价是多一个运行依赖，并在 Redis 不可用时按 503 关闭业务接口。小规模演示使用数据库队列和轮询，方便按任务核查步骤。
 
 ## 6. 投入、AI 与来源记录
 
@@ -140,7 +159,7 @@ A/B 为同一浏览器的独立匿名档案，分别使用有效期 30 天的 Ht
 | 需求分析、设计与文档 | 未独立计时 | 先前完成，未计入本轮开发时长 |
 | 开发、验证、交付整理 | 本轮约 20 分钟墙钟时间 | 依据本机 21:31 开始的容器和工作区记录估算，包括工具生成、依赖下载、构建、测试与修正，工作有重叠，未按人工工时折算 |
 
-**AI 工作流**　使用 Codex 读取项目需求、参考图与接口约定，拆为数据库、Java 受理与执行、React 状态管理及容器交付。由 Codex 生成和修改实现、测试与文档，运行容器检查并查看页面截图、接口响应和任务事件。例如首次就绪探针匹配了 HTTP 原因短语，Tomcat 实际只返回状态码 200，导致容器被判未就绪。查看原始响应后将探针改为检查状态码，重新构建确认三个服务 healthy。另用浏览器在服务器完成受理后丢弃响应，确认按原键重试得到同一个任务，并模拟查询 503，验证刷新与恢复。
+**AI 工作流**　使用 Codex 读取项目需求、参考图与接口约定，拆为数据库、Java 受理与执行、React 状态管理、Redis 限流及容器交付。由 Codex 生成和修改实现、测试与文档，运行容器检查并查看页面截图、接口响应和任务事件。例如首次就绪探针匹配了 HTTP 原因短语，Tomcat 实际只返回状态码 200，导致容器被判未就绪。查看原始响应后将探针改为检查状态码，重新构建确认四个服务 healthy。另用浏览器在服务器完成受理后丢弃响应，确认按原键重试得到同一个任务，并模拟查询 503，验证刷新与恢复。限流则通过 Web 代理发送变化但伪造的 IP 头，确认仍共享同一额度，并实际停止 Redis 验证 503 与恢复。
 
 **来源**　界面参考中的截图，代码从空项目编写，使用 Spring Boot、MyBatis、React、Next.js 和 Lucide React 图标，依赖清单见 pom.xml 与 package-lock.json。封面、结果和上传样例的来源及复用范围见 [素材清单](docs/Assets.md)。
 
