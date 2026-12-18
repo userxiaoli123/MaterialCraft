@@ -15,6 +15,7 @@
 | 准备 MySQL、事务、模拟数据和文件存储 | [Database.md](docs/Database.md) |
 | 按 R-01 至 R-14 检查源码与运行效果 | [Acceptance.md](docs/Acceptance.md) |
 | 准备 CI、容器、部署、回滚和最终提交 | [Delivery.md](docs/Delivery.md) |
+| 部署到已有 Caddy 的服务器 | [deploy/README.md](deploy/README.md) |
 
 ## 1. 技术版本与目录
 
@@ -49,9 +50,12 @@ database/init/
   02-seed.sql
 examples/uploads/              演示用 JPEG 和 PNG
 verification/                 可选 Chromium 联调脚本
+deploy/                       服务器部署脚本与 Caddy 站点片段
 .github/workflows/ci.yml
 .env.example
+.env.production.example
 compose.yaml
+compose.prod.yaml
 ```
 
 ## 2. 容器构建、测试与启动约定
@@ -144,6 +148,8 @@ Java 在事务中保存任务后立即返回。后台单线程领取 QUEUED，�
 A/B 为同一浏览器的独立匿名档案，分别使用有效期 30 天的 HttpOnly Cookie。Java 只保存凭据摘要，按身份限定素材、历史和结果。刷新使用当前档案，重开默认 A，可切回 B。凭据被清除或到期后无法找回该身份。共享浏览器可主动切换档案，只适用于本机演示。
 
 ## 5. 部署、回滚与限制
+
+本地演示使用 `compose.yaml`。已有 Caddy 的服务器使用独立的 `compose.prod.yaml`、[deploy/deploy.sh](deploy/deploy.sh) 和 [服务器部署说明](deploy/README.md)，不占用宿主机 80/443 或现有数据库端口。
 
 交付时以验收 commit 构建镜像，备份数据库和文件卷，按 MySQL、Java、Web 顺序启动并核查新旧任务。异常时先停写，恢复匹配的上一版镜像和配置，必要时配套恢复数据及文件。详见[发布与回滚步骤](docs/Delivery.md)。
 
