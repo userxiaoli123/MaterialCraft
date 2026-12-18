@@ -71,7 +71,7 @@ compose.prod.yaml
 | 查看就绪状态和日志 | `docker compose ps`、`docker compose logs --tail=100 mysql redis api web` |
 | 停止并保留数据 | `docker compose --profile checks down` |
 
-检查服务封装完整步骤，具体 npm、Maven 命令和 CI 触发方式见[工程交付](docs/Delivery.md)。浏览器打开 `http://localhost:3000`，同源 `/api/v1` 由 web 代理至 `http://api:8080/api/v1`。Java 通过 Compose 内部网络连接 `jdbc:mysql://mysql:3306/materialcraft`。浏览器不使用容器服务名。 访问地址请使用 localhost，切换为其他域名或端口时同步设置 TRUSTED_ORIGIN。
+检查服务封装完整步骤，具体 npm、Maven 命令和 CI 触发方式见[工程交付](docs/Delivery.md)。镜像构建默认通过 [backend/settings.xml](backend/settings.xml) 和 [frontend/.npmrc](frontend/.npmrc) 使用腾讯云 Maven 与 npm 镜像，其他网络环境可直接替换这两个文件。浏览器打开 `http://localhost:3000`，同源 `/api/v1` 由 web 代理至 `http://api:8080/api/v1`。Java 通过 Compose 内部网络连接 `jdbc:mysql://mysql:3306/materialcraft`。浏览器不使用容器服务名。 访问地址请使用 localhost，切换为其他域名或端口时同步设置 TRUSTED_ORIGIN。
 
 ### 非敏感配置示例
 
