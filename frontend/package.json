@@ -1,0 +1,32 @@
+{
+  "name": "materialcraft",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "check": "npm run lint && npm run typecheck && npm run test:ci && npm run build",
+    "lint": "eslint src --max-warnings=0",
+    "typecheck": "next typegen && tsc --noEmit",
+    "test:ci": "vitest run",
+    "build": "next build --webpack",
+    "start": "next start",
+    "dev": "next dev"
+  },
+  "dependencies": {
+    "next": "16.x",
+    "react": "19.2.x",
+    "react-dom": "19.2.x",
+    "lucide-react": "^0.577.0"
+  },
+  "devDependencies": {
+    "@types/node": "22.x",
+    "@types/react": "19.x",
+    "@types/react-dom": "19.x",
+    "@testing-library/react": "16.x",
+    "@testing-library/dom": "10.x",
+    "typescript": "5.9.x",
+    "eslint": "9.x",
+    "eslint-config-next": "16.x",
+    "vitest": "4.x",
+    "jsdom": "27.x"
+  }
+}
