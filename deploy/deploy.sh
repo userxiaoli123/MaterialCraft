@@ -4,6 +4,7 @@ set -Eeuo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 COMPOSE_FILE="$ROOT/compose.prod.yaml"
 ENV_FILE="${ENV_FILE:-$ROOT/.env.production}"
+SKIP_GIT_PULL="${SKIP_GIT_PULL:-false}"
 
 die() {
   printf '错误：%s\n' "$*" >&2
@@ -25,6 +26,61 @@ read_env() {
   fi
   printf '%s' "$value"
 }
+
+for arg in "$@"; do
+  case "$arg" in
+    --skip-pull)
+      SKIP_GIT_PULL=true
+      ;;
+    -h|--help)
+      printf '用法：%s [--skip-pull]\n' "$0"
+      printf '默认先增量拉取当前 Git 分支，再构建并部署 MaterialCraft。\n'
+      printf '%s\n' '--skip-pull  跳过 Git 更新，直接部署当前工作区文件。'
+      exit 0
+      ;;
+    *)
+      die "未知参数：$arg"
+      ;;
+  esac
+done
+
+sync_repo() {
+  if [[ "$SKIP_GIT_PULL" == "true" ]]; then
+    note "已跳过 Git 更新，直接部署当前工作区文件。"
+    return
+  fi
+  if [[ ! -d "$ROOT/.git" ]]; then
+    note "当前目录不是 Git 仓库，跳过代码拉取，按现有文件部署。"
+    return
+  fi
+  command -v git >/dev/null 2>&1 || die "未找到 git，无法自动拉取代码。可使用 --skip-pull。"
+
+  local dirty branch upstream before after
+  dirty="$(git -C "$ROOT" status --porcelain)"
+  if [[ -n "$dirty" ]]; then
+    die "工作区存在未提交修改，已中止自动更新。请先处理这些文件，或使用 --skip-pull。"
+  fi
+  branch="$(git -C "$ROOT" symbolic-ref --quiet --short HEAD || true)"
+  [[ -n "$branch" ]] || die "当前为 detached HEAD，无法自动更新。"
+  upstream="$(
+    git -C "$ROOT" rev-parse --abbrev-ref --symbolic-full-name '@{u}' 2>/dev/null || true
+  )"
+  [[ -n "$upstream" ]] || die "分支 $branch 未配置 upstream，无法自动更新。"
+
+  before="$(git -C "$ROOT" rev-parse HEAD)"
+  note "检查远端代码更新：$branch -> $upstream"
+  git -C "$ROOT" fetch --prune
+  git -C "$ROOT" merge --ff-only "$upstream"
+  after="$(git -C "$ROOT" rev-parse HEAD)"
+
+  if [[ "$before" != "$after" ]]; then
+    note "代码已更新：${before:0:7} -> ${after:0:7}，重新加载部署脚本。"
+    exec "$ROOT/deploy/deploy.sh" --skip-pull
+  fi
+  note "代码已是最新：${after:0:7}"
+}
+
+sync_repo
 
 command -v docker >/dev/null 2>&1 || die "未找到 docker"
 docker compose version >/dev/null 2>&1 || die "未找到 docker compose 插件"
@@ -119,6 +175,16 @@ if command -v stat >/dev/null 2>&1; then
   fi
 fi
 
+DEPLOY_VERSION="$(read_env MATERIALCRAFT_VERSION)"
+if [[ -z "$DEPLOY_VERSION" || "$DEPLOY_VERSION" == "auto" ]]; then
+  if [[ -d "$ROOT/.git" ]] && command -v git >/dev/null 2>&1; then
+    DEPLOY_VERSION="$(git -C "$ROOT" rev-parse --short=12 HEAD)"
+  else
+    DEPLOY_VERSION="prod"
+  fi
+  export MATERIALCRAFT_VERSION="$DEPLOY_VERSION"
+fi
+
 CADDY_TEMPLATE="$ROOT/deploy/caddy/MaterialCraft.caddy.template"
 [[ -f "$CADDY_TEMPLATE" ]] || die "缺少 $CADDY_TEMPLATE"
 CADDY_SITE_OUTPUT="$(read_env CADDY_SITE_OUTPUT)"
@@ -159,6 +225,7 @@ note "域名：https://$DOMAIN"
 note "Caddy 容器：$CADDY_CONTAINER"
 note "共享网络：$CADDY_NETWORK"
 note "站点文件：$CADDY_SITE_OUTPUT"
+note "镜像版本：$DEPLOY_VERSION"
 note "未占用宿主机 80/443/3306/3307 端口，未修改现有 code-resume 数据。"
 note ""
 note "下一步：让现有 Caddyfile 导入上面的站点文件（若 CADDY_SITE_OUTPUT 已指向"
