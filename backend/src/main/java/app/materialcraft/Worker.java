@@ -262,11 +262,13 @@ class Health {
   private final Worker worker;
   private final Media media;
   private final Store db;
+  private final RateLimits limits;
 
-  Health(Worker worker, Media media, Store db) {
+  Health(Worker worker, Media media, Store db, RateLimits limits) {
     this.worker = worker;
     this.media = media;
     this.db = db;
+    this.limits = limits;
   }
 
   @GetMapping("/internal/live")
@@ -276,7 +278,7 @@ class Health {
 
   @GetMapping("/internal/ready")
   ResponseEntity<String> ready() {
-    if (worker.available() && media.writable() && !db.categories().isEmpty())
+    if (worker.available() && media.writable() && limits.available() && !db.categories().isEmpty())
       return ResponseEntity.ok("ready");
     return ResponseEntity.status(503).body("unavailable");
   }

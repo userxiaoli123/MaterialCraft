@@ -7,6 +7,17 @@ x-db: &db
     timeout: 5s
     retries: 40
 services:
+  redis: &redis
+    image: redis:7.4-alpine
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "64mb", "--maxmemory-policy", "noeviction"]
+    healthcheck:
+      test: ["CMD","redis-cli","ping"]
+      interval: 3s
+      timeout: 2s
+      retries: 15
+  redis-test:
+    <<: *redis
+    profiles: [checks]
   mysql:
     <<: *db
     environment:
@@ -21,7 +32,16 @@ services:
     build: ./backend
     depends_on:
       mysql: {condition: service_healthy}
+      redis: {condition: service_healthy}
     environment:
+      SPRING_DATA_REDIS_HOST: redis
+      RATE_TRUSTED_PROXY: ${RATE_TRUSTED_PROXY:-web}
+      RATE_WINDOW_SECONDS: ${RATE_WINDOW_SECONDS:-60}
+      RATE_DEFAULT: ${RATE_DEFAULT:-120}
+      RATE_IDENTITIES: ${RATE_IDENTITIES:-10}
+      RATE_UPLOAD: ${RATE_UPLOAD:-30}
+      RATE_SUBMIT: ${RATE_SUBMIT:-20}
+      RATE_POLL: ${RATE_POLL:-1200}
       SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/${MYSQL_DATABASE:-materialcraft}?allowPublicKeyRetrieval=true&sslMode=DISABLED&connectionTimeZone=UTC
       SPRING_DATASOURCE_USERNAME: ${MYSQL_USER:-material_app}
       SPRING_DATASOURCE_PASSWORD: ${MYSQL_PASSWORD:-demo_app_only}
@@ -40,15 +60,14 @@ services:
       timeout: 5s
       retries: 30
   web:
-    build:
-      context: ./frontend
-      args:
-        API_INTERNAL_ORIGIN: ${API_INTERNAL_ORIGIN:-http://api:8080}
+    build: ./frontend
+    environment:
+      API_INTERNAL_ORIGIN: ${API_INTERNAL_ORIGIN:-http://api:8080}
     depends_on:
       api: {condition: service_healthy}
     ports: ["127.0.0.1:${WEB_PORT:-3000}:3000"]
     healthcheck:
-      test: ["CMD","node","-e","fetch('http://127.0.0.1:3000/api/v1/categories').then(r=>process.exit(r.ok?0:1))"]
+      test: ["CMD","node","-e","fetch('http://127.0.0.1:3000/').then(r=>process.exit(r.ok?0:1))"]
       interval: 5s
       retries: 20
   mysql-test:
@@ -67,7 +86,9 @@ services:
     build: {context: ./backend, target: checks}
     depends_on:
       mysql-test: {condition: service_healthy}
+      redis-test: {condition: service_healthy}
     environment:
+      SPRING_DATA_REDIS_HOST: redis-test
       SPRING_DATASOURCE_URL: jdbc:mysql://mysql-test:3306/materialcraft_test?allowPublicKeyRetrieval=true&sslMode=DISABLED&connectionTimeZone=UTC
       SPRING_DATASOURCE_USERNAME: tester
       SPRING_DATASOURCE_PASSWORD: test_only
