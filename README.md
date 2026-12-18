@@ -2,7 +2,7 @@
 
 在项目根目录执行 `docker compose up --build`，待四个服务就绪后打开 [MaterialCraft](http://localhost:3000)。首次使用无需配置密钥。进入「旅行明信片」，从 [examples/uploads](examples/uploads) 选择两张图片，提交后可以继续浏览、再次制作或查看记录。默认每个阶段约 3 秒。
 
-网站以 Java 和 MySQL 执行持久化任务，使用内置样图模拟生成。上传会实际保存到本机数据卷。当前交付为本地 Git 仓库和源码压缩包，已推送到远端，验收结果及未验证项见[验收记录](docs/Acceptance.md)。
+网站以 Java 和 MySQL 执行持久化任务，使用内置样图模拟生成。上传会实际保存到本机数据卷。当前提供 GitHub 仓库和源码压缩包，验收结果及未验证项见[验收记录](docs/Acceptance.md)。
 
 ## 文档导航
 
@@ -167,6 +167,6 @@ A/B 为同一浏览器的独立匿名档案，分别使用有效期 30 天的 Ht
 
 **AI 工作流**　使用 Codex 读取项目需求、参考图与接口约定，拆为数据库、Java 受理与执行、React 状态管理、Redis 限流及容器交付。由 Codex 生成和修改实现、测试与文档，运行容器检查并查看页面截图、接口响应和任务事件。例如首次就绪探针匹配了 HTTP 原因短语，Tomcat 实际只返回状态码 200，导致容器被判未就绪。查看原始响应后将探针改为检查状态码，重新构建确认四个服务 healthy。另用浏览器在服务器完成受理后丢弃响应，确认按原键重试得到同一个任务，并模拟查询 503，验证刷新与恢复。限流则通过 Web 代理发送变化但伪造的 IP 头，确认仍共享同一额度，并实际停止 Redis 验证 503 与恢复。
 
-**来源**　界面参考中的截图，代码从空项目编写，使用 Spring Boot、MyBatis、React、Next.js 和 Lucide React 图标，依赖清单见 pom.xml 与 package-lock.json。封面、结果和上传样例的来源及复用范围见 [素材清单](docs/Assets.md)。
+**来源**　界面参考项目提供的设计截图，代码从空项目编写，使用 Spring Boot、MyBatis、React、Next.js 和 Lucide React 图标，依赖清单见 pom.xml 与 package-lock.json。封面、结果和上传样例的来源及复用范围见 [素材清单](docs/Assets.md)。
 
 **开发辅助**　已为本项目准备 [materialcraft-flow-review](.agents/skills/materialcraft-flow-review/SKILL.md)，用于追踪跨模块变更。另在本机安装 Vercel 的 [React 实践](https://github.com/vercel-labs/agent-skills/tree/18e8440f8e9eebe072fe1617bf19af957e942a97/skills/react-best-practices)与[组件设计](https://github.com/vercel-labs/agent-skills/tree/18e8440f8e9eebe072fe1617bf19af957e942a97/skills/composition-patterns)技能。应用构建、运行和验收均不依赖这些技能。
