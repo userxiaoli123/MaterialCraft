@@ -12,7 +12,8 @@ const assert = require('node:assert/strict');
   p.setDefaultTimeout(10000);
   try {
     await p.goto(base + '/templates/demo-pet?stepMs=900');
-    await p.locator('input').setInputFiles('/uploads/pet.jpg');
+    await p.getByRole('button', { name: /demo01/ }).click();
+    await p.locator('input[type=file]').setInputFiles('/uploads/pet.jpg');
     await p.route('**/api/v1/tasks', async (route) => {
       if (route.request().method() !== 'POST') return route.continue();
       const response = await route.fetch();
@@ -35,27 +36,32 @@ const assert = require('node:assert/strict');
       { times: 1 },
     );
     await p.getByText('状态暂时无法更新', { exact: false }).waitFor();
-    assert.equal(await p.locator('.failed').count(), 0);
+    const row = p.locator('article').filter({ has: p.locator('[title="' + id + '"]') });
+    assert.equal(await row.locator('.failed').count(), 0);
     await p.getByText('重新查询').click();
     await p.locator('.job .spin').waitFor();
     await p.close();
     await new Promise((resolve) => setTimeout(resolve, 6500));
     p = await ctx.newPage();
     await p.goto(base + '/history');
-    await p.getByText('制作成功').waitFor({ timeout: 8000 });
-    assert.equal(await p.locator('article').count(), 1);
+    await p
+      .locator('article')
+      .filter({ has: p.locator('[title="' + id + '"]') })
+      .getByText('制作成功')
+      .waitFor({ timeout: 8000 });
     const first = await p.evaluate(
-      async () => (await (await fetch('/api/v1/me', { headers: { 'X-Profile': 'A' } })).json()).id,
+      async () =>
+        (await (await fetch('/api/v1/me', { headers: { 'X-Profile': 'USER' } })).json()).id,
     );
-    await p.getByRole('button', { name: '切换身份' }).click();
-    await p.locator('.option').last().click();
-    await p.getByText('还没有制作记录').waitFor();
+    await require('./login.cjs')(p, 'demo02');
     const statuses = await p.evaluate(
       async ({ id, first }) => {
-        const person = await (await fetch('/api/v1/me', { headers: { 'X-Profile': 'B' } })).json();
+        const person = await (
+          await fetch('/api/v1/me', { headers: { 'X-Profile': 'USER' } })
+        ).json();
         const read = (path, expected) =>
           fetch('/api/v1/tasks/' + id + path, {
-            headers: { 'X-Profile': 'B', 'X-Expected-User': expected },
+            headers: { 'X-Profile': 'USER', 'X-Expected-User': expected },
           }).then((r) => r.status);
         return Promise.all([read('', person.id), read('/result', person.id), read('', first)]);
       },

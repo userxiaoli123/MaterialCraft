@@ -22,7 +22,7 @@ const template: Template = {
   maxFileSizeBytes: 5242880,
   acceptedMimeTypes: ['image/png'],
 };
-const user: Session = { id: 'viewer', profile: 'A', expired: vi.fn() };
+const user: Session = { id: 'viewer', profile: 'USER', expired: vi.fn() };
 function choose(name: string, type = 'image/png') {
   fireEvent.change(screen.getByLabelText(/(选择|替换)图片 1/), {
     target: { files: [new File(['test'], name, { type })] },

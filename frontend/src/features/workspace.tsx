@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import Link from 'next/link';
 import { ArrowLeft, ImagePlus, LoaderCircle, Sparkles, X, RefreshCw, Check } from 'lucide-react';
+import { AccountPicker } from './account-picker';
 import { useSession } from './identity';
 import { Cover, useRead } from './catalog';
 import { api, ApiError, reason, valid, type Task, type Session, type Template } from '../lib/api';
@@ -373,6 +374,6 @@ export function Workspace({ editor, profile }: { editor?: Editor; profile?: bool
   return session ? (
     <Panels session={session} key={session.id} editor={editor} profile={profile} />
   ) : (
-    <div className="empty">正在等待身份确认…</div>
+    <AccountPicker />
   );
 }

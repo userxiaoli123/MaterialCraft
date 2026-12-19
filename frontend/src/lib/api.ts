@@ -1,4 +1,4 @@
-export type Profile = 'A' | 'B' | 'USER';
+export type Profile = 'USER';
 export type Person = {
   id: string;
   username?: string;

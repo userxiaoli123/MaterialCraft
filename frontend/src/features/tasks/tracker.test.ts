@@ -7,7 +7,7 @@ vi.mock('../../lib/api', async (original) => ({
   api: vi.fn(),
 }));
 const fetchTask = vi.mocked(api);
-const session = { id: 'alice', profile: 'A' as const, expired: vi.fn() };
+const session = { id: 'alice', profile: 'USER' as const, expired: vi.fn() };
 const waiting = (id: string): Task => ({
   id,
   templateId: 'pet',

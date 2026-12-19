@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import Link from 'next/link';
-import { ArrowUpRight, LogOut, Timer } from 'lucide-react';
+import { LogOut, Timer } from 'lucide-react';
 import { useRead } from '../catalog';
 import { useAccount } from '../identity';
 import { reason, stages, type Session, type Task } from '../../lib/api';
@@ -11,60 +11,36 @@ export function ProfileHeader({ session, revision }: { session: Session; revisio
   const { data, error, retry } = useRead<Stats>('/profile', session, revision);
   const { signOut } = useAccount();
   const [message, setMessage] = useState('');
-  const name = session.displayName ?? '访客 ' + session.profile;
   return (
-    <div className="memberPanel">
-      <div className="memberHead">
-        <div className="avatar">{session.displayName?.[0] ?? session.profile}</div>
-        <div>
-          <h1>{name}</h1>
-          <p>
-            {session.username ? '@' + session.username : '本机档案'}
-            {data && ' · ' + new Date(data.joinedAt).toLocaleDateString('zh-CN') + ' 加入'}
-          </p>
-        </div>
-        <div className="memberActions">
-          <Link className="loginLink" href="/">
-            开始创作 <ArrowUpRight />
-          </Link>
-          {session.username ? (
-            <button onClick={() => signOut().catch((e) => setMessage(reason(e)))}>
-              <LogOut />
-              退出登录
-            </button>
-          ) : (
-            <Link href="/login">登录账号</Link>
-          )}
-        </div>
+    <header className="memberHead">
+      <b className="avatar">{session.displayName?.[0]}</b>
+      <div>
+        <h1>
+          {session.displayName} <small>@{session.username}</small>
+        </h1>
+        {error ? (
+          <button onClick={retry}>重试统计</button>
+        ) : (
+          data && (
+            <p>
+              {data.succeeded} 件作品 · {data.active} 个进行中 · {data.failed} 个失败
+            </p>
+          )
+        )}
       </div>
-      {session.demo && (
-        <p className="notice">这是共享演示账号，其他体验者也能查看和下载这里的作品。</p>
-      )}
+      <div className="memberActions">
+        <Link href="/login">切换账号</Link>
+        <button onClick={() => signOut().catch((e) => setMessage(reason(e)))}>
+          <LogOut />
+          退出登录
+        </button>
+      </div>
       {message && (
         <p role="alert" className="danger">
           {message}
         </p>
       )}
-      {error ? (
-        <button onClick={retry}>{error} · 重试统计</button>
-      ) : (
-        <div className="stats">
-          {(
-            [
-              ['total', '全部任务'],
-              ['active', '排队与制作中'],
-              ['succeeded', '制作成功'],
-              ['failed', '制作失败'],
-            ] as const
-          ).map(([key, label]) => (
-            <div key={key}>
-              <span>{label}</span>
-              <strong>{data?.[key] ?? '—'}</strong>
-            </div>
-          ))}
-        </div>
-      )}
-    </div>
+    </header>
   );
 }
 

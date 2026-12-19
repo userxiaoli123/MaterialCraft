@@ -13,19 +13,7 @@ const fs = require('node:fs/promises');
   page.setDefaultTimeout(12000);
   const shot = (name) =>
     page.screenshot({ path: (process.env.SHOTS || '/tmp') + '/' + name + '.png', fullPage: true });
-  const login = async (account) => {
-    await page.goto(base + '/login');
-    const button = page.locator('.demos button').filter({ hasText: account });
-    await button.click();
-    assert.equal(await page.locator('#account').inputValue(), account);
-    if (account === 'demo01')
-      await shot(page.viewportSize().width < 600 ? 'sign-in-mobile' : 'sign-in');
-    await page.locator('.primary').click();
-    await page
-      .locator('.memberHead')
-      .getByText('@' + account, { exact: false })
-      .waitFor();
-  };
+  const login = (name) => require('./login.cjs')(page, name);
   async function getFile(button, suffix) {
     const [dl] = await Promise.all([page.waitForEvent('download'), button.click()]);
     assert.ok(dl.suggestedFilename().endsWith(suffix));
@@ -76,8 +64,9 @@ const fs = require('node:fs/promises');
     await second.goto(base + '/history');
     await second.locator('article').first().waitFor();
     await page.locator('.memberActions button').click();
-    await page.locator('.memberHead').getByText('访客 A').waitFor();
-    await second.getByText('还没有制作记录').waitFor();
+    await page.locator('.demos button').first().waitFor();
+    await second.locator('.demos button').first().waitFor();
+    assert.equal(await second.locator('article').count(), 0);
     console.log(
       'PASS login, two jobs, event history, JPEG, ZIP, account switching, mobile, tab logout',
     );
