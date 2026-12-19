@@ -79,17 +79,16 @@ class Worker implements ApplicationRunner {
   void process(Task queued) {
     if (queued.status != QUEUED) return;
     Task task = move(queued, RUNNING, Stage.CHECK, null, null);
-    byte[] sample = null;
+    Composition composition = new Composition();
     while (task != null && task.status == RUNNING) {
       if (closing) return;
       final Task current = task;
-      final byte[] input = sample;
       Future<Output> work =
           steps.submit(
               () -> {
                 executing.set(true);
                 try {
-                  return execute(current, input);
+                  return execute(current, composition);
                 } finally {
                   executing.set(false);
                 }
@@ -125,40 +124,43 @@ class Worker implements ApplicationRunner {
         move(task, FAILED, task.stage, null, output.failure());
         return;
       }
-      sample = output.sample();
       task =
-          switch (task.stage) {
-            case CHECK -> move(task, RUNNING, Stage.GENERATE, null, null);
-            case GENERATE -> move(task, RUNNING, Stage.FINALIZE, null, null);
-            case FINALIZE -> move(task, SUCCEEDED, Stage.FINALIZE, output.result(), null);
-          };
+          task.stage == Stage.FINALIZE
+              ? move(task, SUCCEEDED, Stage.FINALIZE, output.result(), null)
+              : move(task, RUNNING, task.stage.next(), null, null);
     }
   }
 
-  record Output(byte[] sample, String result, Failure failure) {
+  record Output(String result, Failure failure) {
     static Output failed(String code, String message) {
-      return new Output(null, null, new Failure(code, message));
+      return new Output(null, new Failure(code, message));
     }
   }
 
-  Output execute(Task task, byte[] sample) throws InterruptedException {
+  Output execute(Task task, Composition job) throws InterruptedException {
     Thread.sleep(task.stepMs);
     if (task.stage == task.failAt) return Output.failed("SIMULATED_FAILURE", "已触发指定阶段的模拟失败");
     try {
-      return switch (task.stage) {
-        case CHECK -> {
-          media.check(task.userId, media.template(task.templateId), db.inputs(task.id), true);
-          yield new Output(null, null, null);
+      switch (task.stage) {
+        case CHECK -> job.check(media, task, db.inputs(task.id));
+        case PREPARE -> job.prepare(media, task.userId);
+        case LAYOUT -> job.layout(task.templateId);
+        case GENERATE -> job.render();
+        case ENCODE -> job.encode();
+        case VERIFY -> job.verify();
+        case FINALIZE -> {
+          return new Output(media.finish(task, job.jpeg()), null);
         }
-        case GENERATE -> new Output(media.sample(task.templateId), null, null);
-        case FINALIZE -> new Output(null, media.finish(task, sample), null);
-      };
+      }
+      return new Output(null, null);
     } catch (Problem e) {
       return Output.failed("INPUT_UNAVAILABLE", "上传素材已不可用");
     } catch (IOException e) {
-      return task.stage == Stage.GENERATE
-          ? Output.failed("SAMPLE_UNAVAILABLE", "示例图片不可用")
-          : Output.failed("RESULT_WRITE_FAILED", "无法保存结果图片");
+      return switch (task.stage) {
+        case PREPARE -> Output.failed("INPUT_UNAVAILABLE", "无法解码上传素材");
+        case FINALIZE -> Output.failed("RESULT_WRITE_FAILED", "无法保存结果图片");
+        default -> Output.failed("RENDER_FAILED", "成品处理失败，请更换素材后重试");
+      };
     }
   }
 
@@ -170,11 +172,7 @@ class Worker implements ApplicationRunner {
         switch (status) {
           case QUEUED -> false;
           case RUNNING ->
-              stage
-                      == (old.status == QUEUED
-                          ? Stage.CHECK
-                          : old.stage == Stage.CHECK ? Stage.GENERATE : Stage.FINALIZE)
-                  && old.stage != Stage.FINALIZE;
+              stage != null && stage == (old.status == QUEUED ? Stage.CHECK : old.stage.next());
           case FAILED ->
               stage == old.stage
                   && failure != null

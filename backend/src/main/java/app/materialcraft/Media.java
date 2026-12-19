@@ -144,6 +144,28 @@ class Media {
     }
   }
 
+  java.awt.image.BufferedImage prepare(String owner, String id) throws IOException {
+    Asset a = db.asset(owner, id);
+    if (a == null || !readable(a)) throw invalidImage();
+    try (var stream = Files.newInputStream(path(a.storageKey()));
+        var in = new MemoryCacheImageInputStream(stream)) {
+      var readers = ImageIO.getImageReaders(in);
+      if (!readers.hasNext()) throw invalidImage();
+      var reader = readers.next();
+      try {
+        reader.setInput(in, true, true);
+        int w = reader.getWidth(0), h = reader.getHeight(0);
+        if (Math.max(w, h) > 8192 || (long) w * h > 24_000_000) throw invalidImage();
+        var params = reader.getDefaultReadParam();
+        int scale = Math.max(1, Math.max(w, h) / 1600);
+        params.setSourceSubsampling(scale, scale, 0, 0);
+        return reader.read(0, params);
+      } finally {
+        reader.dispose();
+      }
+    }
+  }
+
   byte[] sample(String templateId) throws IOException {
     try (var stream = bundled(template(templateId).sampleKey()).getInputStream()) {
       return stream.readAllBytes();

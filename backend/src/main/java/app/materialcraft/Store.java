@@ -14,9 +14,51 @@ interface Store {
   void createPerson(String id, byte[] hash, Instant expiry);
 
   @Select(
-      "SELECT id,expires_at FROM app_user WHERE token_hash=#{hash} AND expires_at>UTC_TIMESTAMP(3)"
-          + " AND revoked_at IS NULL")
+      "SELECT id,expires_at,NULL AS username,NULL AS display_name,FALSE AS demo FROM app_user WHERE"
+          + " token_hash=#{hash} AND expires_at>UTC_TIMESTAMP(3) AND revoked_at IS NULL")
   Person person(byte[] hash);
+
+  @Select(
+      "SELECT user_id,username,display_name,salt,password_hash,demo FROM member_account WHERE"
+          + " username=#{name}")
+  Account account(String name);
+
+  @Insert(
+      """
+      INSERT INTO member_account(user_id,username,display_name,salt,password_hash)
+      VALUES(#{userId},#{username},#{displayName},#{salt},#{passwordHash})
+      """)
+  void register(Account account);
+
+  @Insert("INSERT INTO login_session VALUES(#{hash},#{owner},#{expiry})")
+  void openSession(byte[] hash, String owner, Instant expiry);
+
+  @Delete("DELETE FROM login_session WHERE token_hash=#{hash}")
+  void revoke(byte[] hash);
+
+  @Delete("DELETE FROM login_session WHERE expires_at<=UTC_TIMESTAMP(3) LIMIT 1000")
+  void purgeSessions();
+
+  @Select(
+      """
+      SELECT u.id,s.expires_at,a.username,a.display_name,a.demo
+      FROM login_session s JOIN member_account a ON s.user_id=a.user_id
+      JOIN app_user u ON u.id=s.user_id
+      WHERE s.token_hash=#{hash} AND s.expires_at>UTC_TIMESTAMP(3)
+        AND u.revoked_at IS NULL AND (#{demos} OR NOT a.demo)
+      """)
+  Person session(byte[] hash, boolean demos);
+
+  @Select(
+      """
+      SELECT u.created_at AS joined_at, COUNT(t.id) AS total,
+        COUNT(IF(t.status='SUCCEEDED',1,NULL)) AS succeeded,
+        COUNT(IF(t.status='FAILED',1,NULL)) AS failed,
+        COUNT(IF(t.status IN ('QUEUED','RUNNING'),1,NULL)) AS active
+      FROM app_user u LEFT JOIN creation_task t ON t.user_id=u.id
+      WHERE u.id=#{owner} GROUP BY u.id,u.created_at
+      """)
+  Stats stats(String owner);
 
   @Select("SELECT id,name FROM template_category ORDER BY sort_order,id")
   List<Category> categories();
@@ -82,7 +124,32 @@ interface Store {
       """)
   int event(String id);
 
-  @Select("SELECT * FROM creation_task WHERE user_id=#{owner} AND id=#{id}")
+  @Select(
+      """
+      SELECT e.version,e.status,e.stage,e.occurred_at FROM task_event e
+      JOIN creation_task t ON t.id=e.task_id
+      WHERE e.task_id=#{id} AND t.user_id=#{owner} ORDER BY e.version
+      """)
+  List<Event> events(String owner, String id);
+
+  @Select(
+      """
+      <script>SELECT * FROM creation_task WHERE user_id=#{owner} AND id IN
+      <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+      </script>
+      """)
+  List<Task> selected(String owner, List<String> ids);
+
+  // Position is a read-time projection. Never publish other owners or their task IDs.
+  @Select(
+      """
+      SELECT t.*, IF(t.status='QUEUED', (
+        SELECT COUNT(*) FROM creation_task q WHERE q.status='RUNNING'
+          OR (q.status='QUEUED' AND (q.created_at<t.created_at
+            OR (q.created_at=t.created_at AND q.id<t.id)))
+      ), NULL) AS ahead
+      FROM creation_task t WHERE t.user_id=#{owner} AND t.id=#{id}
+      """)
   Task owned(String owner, String id);
 
   @Select(

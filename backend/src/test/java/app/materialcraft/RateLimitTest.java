@@ -27,6 +27,7 @@ import org.springframework.web.servlet.HandlerMapping;
     properties = {
       "craft.scan=false",
       "DEMO_ENABLED=false",
+      "DEMO_ACCOUNTS=false",
       "COOKIE_SECURE=false",
       "RATE_TRUSTED_PROXY=127.0.0.1",
       "RATE_WINDOW_SECONDS=60",
@@ -45,6 +46,21 @@ class RateLimitTest {
   void clearRateKeys() {
     Set<String> keys = redis.keys("mc:rate:v1:*");
     if (keys != null && !keys.isEmpty()) redis.delete(keys);
+  }
+
+  @Test
+  void disabledDemoLoginsCannotIssueSessionsAndAreRateLimited() throws Exception {
+    mvc.perform(get("/api/v1/auth/options")).andExpect(jsonPath("$.demos").value(false));
+    for (int i = 0; i < 3; i++) {
+      mvc.perform(
+              post("/api/v1/auth/login")
+                  .header("X-Profile", "USER")
+                  .header("Origin", "http://localhost:3000")
+                  .contentType("application/json")
+                  .content("{\"username\":\"demo01\",\"password\":\"CraftDemo01\"}"))
+          .andExpect(status().is(i < 2 ? 401 : 429))
+          .andExpect(header().doesNotExist("Set-Cookie"));
+    }
   }
 
   @Test
@@ -113,10 +129,8 @@ class RateLimitTest {
   @Test
   void headSharesGetQuota() throws Exception {
     String ip = "198.51.100.25";
-    mvc.perform(get("/api/v1/templates").header("X-MC-Client-IP", ip))
-        .andExpect(status().isOk());
-    mvc.perform(head("/api/v1/templates").header("X-MC-Client-IP", ip))
-        .andExpect(status().isOk());
+    mvc.perform(get("/api/v1/templates").header("X-MC-Client-IP", ip)).andExpect(status().isOk());
+    mvc.perform(head("/api/v1/templates").header("X-MC-Client-IP", ip)).andExpect(status().isOk());
     mvc.perform(get("/api/v1/templates").header("X-MC-Client-IP", ip))
         .andExpect(status().isTooManyRequests());
   }
@@ -125,8 +139,7 @@ class RateLimitTest {
   void rejectionDoesNotExtendWindow() throws Exception {
     String ip = "198.51.100.30";
     for (int i = 0; i < 2; i++) {
-      mvc.perform(get("/api/v1/templates").header("X-MC-Client-IP", ip))
-          .andExpect(status().isOk());
+      mvc.perform(get("/api/v1/templates").header("X-MC-Client-IP", ip)).andExpect(status().isOk());
     }
     String key = "mc:rate:v1:" + ip + ":GET /api/v1/templates";
     Long before = redis.getExpire(key, TimeUnit.MILLISECONDS);

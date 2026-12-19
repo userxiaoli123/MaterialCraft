@@ -22,7 +22,17 @@ final class Models {
     }
   }
 
-  record Person(String id, Instant expiresAt) {}
+  record Person(String id, Instant expiresAt, String username, String displayName, boolean demo) {}
+
+  record Account(
+      String userId,
+      String username,
+      String displayName,
+      byte[] salt,
+      byte[] passwordHash,
+      boolean demo) {}
+
+  record Stats(Instant joinedAt, long total, long succeeded, long failed, long active) {}
 
   record Category(String id, String name) {}
 
@@ -84,9 +94,19 @@ final class Models {
 
   enum Stage {
     CHECK,
+    PREPARE,
+    LAYOUT,
     GENERATE,
-    FINALIZE
+    ENCODE,
+    VERIFY,
+    FINALIZE;
+
+    Stage next() {
+      return this == FINALIZE ? null : values()[ordinal() + 1];
+    }
   }
+
+  record Event(int version, Status status, Stage stage, Instant occurredAt) {}
 
   record Snapshot(
       String id,
@@ -95,6 +115,8 @@ final class Models {
       Status status,
       Stage stage,
       int version,
+      int stepMs,
+      Integer ahead,
       Instant createdAt,
       Instant updatedAt,
       Instant finishedAt,
@@ -112,6 +134,7 @@ final class Models {
         failureMessage;
     public byte[] requestHash;
     public int version, stepMs;
+    public Integer ahead;
     public Status status;
     public Stage stage, failAt;
     public Instant createdAt, updatedAt, finishedAt;
@@ -124,6 +147,8 @@ final class Models {
           status,
           stage,
           version,
+          stepMs,
+          ahead,
           createdAt,
           updatedAt,
           finishedAt,

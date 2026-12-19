@@ -25,16 +25,19 @@ class RateLimits implements WebMvcConfigurer, HandlerInterceptor {
   private static final Logger log = LoggerFactory.getLogger(RateLimits.class);
 
   // First hit starts a fixed window. Rejections never extend the deadline.
-  private static final DefaultRedisScript<Long> TAKE = new DefaultRedisScript<>("""
-      local count = redis.call('INCR', KEYS[1])
-      local ttl = redis.call('PTTL', KEYS[1])
-      if ttl < 0 then
-        ttl = tonumber(ARGV[1])
-        redis.call('PEXPIRE', KEYS[1], ttl)
-      end
-      if count > tonumber(ARGV[2]) then return math.max(1, math.ceil(ttl / 1000)) end
-      return 0
-      """, Long.class);
+  private static final DefaultRedisScript<Long> TAKE =
+      new DefaultRedisScript<>(
+          """
+          local count = redis.call('INCR', KEYS[1])
+          local ttl = redis.call('PTTL', KEYS[1])
+          if ttl < 0 then
+            ttl = tonumber(ARGV[1])
+            redis.call('PEXPIRE', KEYS[1], ttl)
+          end
+          if count > tonumber(ARGV[2]) then return math.max(1, math.ceil(ttl / 1000)) end
+          return 0
+          """,
+          Long.class);
 
   private final StringRedisTemplate redis;
   private final ObjectMapper json;
@@ -42,7 +45,9 @@ class RateLimits implements WebMvcConfigurer, HandlerInterceptor {
   private final int window, fallback;
   private final Map<String, Integer> quotas;
 
-  RateLimits(StringRedisTemplate redis, ObjectMapper json,
+  RateLimits(
+      StringRedisTemplate redis,
+      ObjectMapper json,
       @Value("${RATE_TRUSTED_PROXY:}") String proxy,
       @Value("${RATE_WINDOW_SECONDS:60}") int window,
       @Value("${RATE_DEFAULT:120}") int fallback,
@@ -55,8 +60,22 @@ class RateLimits implements WebMvcConfigurer, HandlerInterceptor {
     this.proxy = proxy;
     this.window = window;
     this.fallback = fallback;
-    quotas = Map.of("POST /api/v1/identities", identities, "POST /api/v1/assets", upload,
-        "POST /api/v1/tasks", submit, "GET /api/v1/tasks/{id}", poll);
+    quotas =
+        Map.of(
+            "POST /api/v1/auth/login",
+            identities,
+            "POST /api/v1/auth/register",
+            identities,
+            "POST /api/v1/tasks/archive",
+            identities,
+            "POST /api/v1/identities",
+            identities,
+            "POST /api/v1/assets",
+            upload,
+            "POST /api/v1/tasks",
+            submit,
+            "GET /api/v1/tasks/{id}",
+            poll);
     if (window < 1 || fallback < 1 || quotas.values().stream().anyMatch(n -> n < 1))
       throw new IllegalArgumentException("Rate limits and window must be positive");
   }
@@ -81,7 +100,8 @@ class RateLimits implements WebMvcConfigurer, HandlerInterceptor {
     if (proxy.isBlank() || ip == null || !ip.matches("[0-9a-fA-F:.]{2,45}")) return peer;
     try {
       for (InetAddress address : InetAddress.getAllByName(proxy)) {
-        if (address.getHostAddress().equals(peer)) return InetAddress.getByName(ip).getHostAddress();
+        if (address.getHostAddress().equals(peer))
+          return InetAddress.getByName(ip).getHostAddress();
       }
     } catch (UnknownHostException ignored) {
       // Count by immediate peer whenever the trusted proxy cannot be verified.
@@ -99,7 +119,8 @@ class RateLimits implements WebMvcConfigurer, HandlerInterceptor {
     res.setHeader("X-RateLimit-Limit", Integer.toString(limit));
     Long retry;
     try {
-      retry = redis.execute(TAKE, List.of(key), Long.toString(window * 1000L), Integer.toString(limit));
+      retry =
+          redis.execute(TAKE, List.of(key), Long.toString(window * 1000L), Integer.toString(limit));
     } catch (DataAccessException ex) {
       log.warn("Rate limit unavailable for {}: {}", route, ex.getClass().getSimpleName());
       retry = null;
@@ -109,9 +130,11 @@ class RateLimits implements WebMvcConfigurer, HandlerInterceptor {
     res.setStatus(unavailable ? 503 : 429);
     res.setHeader("Retry-After", unavailable ? "3" : retry.toString());
     res.setContentType("application/json;charset=UTF-8");
-    json.writeValue(res.getOutputStream(), unavailable
-        ? new Errors.Body("SERVICE_UNAVAILABLE", "限流服务暂不可用，请稍后重试", null)
-        : new Errors.Body("RATE_LIMITED", "请求过于频繁，请在 " + retry + " 秒后重试", null));
+    json.writeValue(
+        res.getOutputStream(),
+        unavailable
+            ? new Errors.Body("SERVICE_UNAVAILABLE", "限流服务暂不可用，请稍后重试", null)
+            : new Errors.Body("RATE_LIMITED", "请求过于频繁，请在 " + retry + " 秒后重试", null));
     return false;
   }
 }
