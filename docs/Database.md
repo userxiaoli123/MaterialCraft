@@ -26,7 +26,7 @@ erDiagram
 
 | 表 | 字段及类型 | 约束与用途 |
 | --- | --- | --- |
-| app_user | id UUID，token_hash BINARY(32)，created_at 时间，expires_at 时间，revoked_at 时间可空 | id 主键，token_hash 唯一。仅存随机凭据的 SHA-256 摘要，过期或吊销即拒绝。本机 A/B 标签不入库 |
+| app_user | id UUID，token_hash BINARY(32)，created_at 时间，expires_at 时间，revoked_at 时间可空 | id 主键，token_hash 唯一。保留旧身份和关联数据。旧 token_hash 不再用于认证，账号会话见 login_session |
 | member_account | user_id UUID，username、display_name VARCHAR(32)，salt BINARY(16)，password_hash BINARY(32)，demo BOOLEAN | 用户外键及主键，用户名唯一。PBKDF2-HMAC-SHA256，600000 轮，按用户独立随机盐。账号对应的 app_user 不签发访客令牌 |
 | login_session | token_hash BINARY(32)，user_id UUID，expires_at DATETIME(3) | 令牌摘要主键，账号外键，到期索引。允许独立设备会话，退出删除该会话，定时清理过期行 |
 | admission_guard | id SMALLINT | 主键，初始化一条 id=1 的容量锁记录，短事务内串行判定全局队列容量 |
@@ -89,7 +89,7 @@ erDiagram
 
 Java 初始化数据源时执行 [upgrade.sql](../backend/src/main/resources/upgrade.sql)。旧库先检查 stage 枚举，按原枚举顺序追加四个值并同步 fail_at。再按需创建账号、会话表及两个公开演示账号，重复启动不会覆盖现有密码和账号，也不重写历史事件。新库通过同一路径补全账号表。应用库用户需有本库的建表与 ALTER 权限。旧任务按原版本和事件展示，升级前先排空队列并备份两类卷。
 
-1. 首次在空库按分类、模板、用户、素材、任务、关联、事件的依赖顺序建表。另建 admission_guard 并插入容量锁记录。业务种子插入[模板清单](../Requirements.md)中的 3 个分类和 6 个模板，账号初始化由 Java 启动脚本完成，访客首次访问时创建。个人历史初始为空。
+1. 首次在空库按分类、模板、用户、素材、任务、关联、事件的依赖顺序建表。另建 admission_guard 并插入容量锁记录。业务种子插入[模板清单](../Requirements.md)中的 3 个分类和 6 个模板，Java 启动脚本初始化 demo01 和 demo02。新库账号历史为空，旧身份的素材及任务归属保持不变。
 2. 分类顺序为创意图片、生活记录、宠物写真。模板按清单顺序编号排序。除相框只接受 PNG 外，均允许 image/jpeg 与 image/png，限制 5242880 字节。逐项填好展示描述、cover_key 和 sample_key。
 3. 新库初始化与旧库升级分开。重复启动沿用已有卷，不清库。后续种子修订按稳定 ID 显式更新，结构变更提供有序迁移和回退说明。
 4. 验收按 task_id 查主表、按 slot_no 查输入、按 version 查事件。核对末条事件与主表的状态、阶段、版本一致。失败任务没有结果引用，成功任务结果文件可读，历史接口只返回当前用户的行。

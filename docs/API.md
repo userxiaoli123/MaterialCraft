@@ -8,15 +8,14 @@
 
 - 浏览器请求同源 `/api/v1`，下文路径均省略此前缀，响应中的资源地址包含前缀。Next.js 只转发，Java 决定所有业务响应。JSON 使用 UTF-8，字段用 camelCase。文件上传为 multipart，图片响应为二进制。
 - ID 为不透明字符串。模板与分类使用种子 ID，其余由服务端生成 UUID，示例缩短。时间为 UTC ISO 8601（含毫秒），前端转为当地时间。大小按字节计，延时按毫秒计。下表未标可选的输入均必填。
-- 私有请求通过同源 HttpOnly Cookie 认证，携带 `X-Profile: A`、`B` 或 `USER` 指定读取哪一个档案。除身份初始化和 /me 外，私有请求另带 `X-Expected-User`（已确认的用户 ID），用于发现跨标签页的身份变更。身份以服务端验证的 Cookie 为准。禁止在业务入参指定 owner、状态或结果路径。
-- 私有响应及身份创建响应设 `Cache-Control: no-store`。每次请求返回服务端生成的 `X-Request-Id`。网关须转发 Cookie、Set-Cookie、Origin、档案、幂等和演示头。令牌不写入响应正文、URL 或日志。
+- 私有请求使用同源 HttpOnly Cookie 和 `X-Profile: USER`。除 /me 外，私有请求还需携带 `X-Expected-User`（当前用户 ID），用于发现跨标签页的账号变更。业务入参不得指定 owner、状态或结果路径。
+- 私有响应及身份查询响应设 `Cache-Control: no-store`。每次请求返回服务端生成的 `X-Request-Id`。网关须转发 Cookie、Set-Cookie、Origin、身份、幂等和演示头。令牌不写入响应正文、URL 或日志。
 - 成功直接返回对象，列表分页使用 `items`，任务事件直接返回数组，无记录返回空数组。失败统一返回错误对象。任务执行失败是成功读取到的业务状态，查询仍为 200。
 
 | 方法与路径 | 可见性 | 请求 | 成功响应 |
 | --- | --- | --- | --- |
-| POST `/identities` | 同源初始化 | X-Profile 和空 JSON 对象 | 201，新档案并设置 Cookie，已有有效档案返回 200 |
-| GET `/auth/options` | 公开 | 无 | 200，demos 指示是否允许演示账号 |
-| POST `/auth/login`、`/auth/register` | 同源，USER | username、password | 200，身份及 HttpOnly Cookie |
+| GET `/auth/options` | 公开 | 无 | 200，demos 表示是否开放登录，person 为当前账号或 null |
+| POST `/auth/login` | 同源，USER | username、password | 200，身份及 HttpOnly Cookie |
 | POST `/auth/logout` | 私有，USER | 无 | 200，撤销当前会话并清除 Cookie |
 | GET `/profile` | 私有 | 无 | 200，joinedAt、total、active、succeeded、failed |
 | GET `/me` | 私有 | 无 | 200，当前身份 |
@@ -38,7 +37,7 @@ Java 在业务处理前按「客户端 IP + HTTP 方法 + Spring 路由模板」
 
 | 路由 | 默认额度 / 60 秒 |
 | --- | ---: |
-| `POST /api/v1/identities`、登录、注册和导出 ZIP 分别计数 | 10 |
+| 登录和导出 ZIP 分别计数 | 10 |
 | `POST /api/v1/assets` | 30 |
 | `POST /api/v1/tasks` | 20 |
 | `GET /api/v1/tasks/{id}` | 1200 |
@@ -50,11 +49,11 @@ Java 在业务处理前按「客户端 IP + HTTP 方法 + Spring 路由模板」
 
 ## 2. 身份与资源读取（R-10）
 
-账号请求选择 `X-Profile: USER`。登录和注册只接受配置的同源 Origin，免传预期用户。账号为 4–32 位字母、数字、下划线，统一小写，注册保留 demo 前缀，密码去掉首尾空白后至少 12 位，原文至多 128 位。登录失败返回 401 INVALID_LOGIN，重名注册返回 409 ACCOUNT_EXISTS。登录成功及 /me 返回 id、username、displayName、demo、expiresAt。12 小时 `mc_user` Cookie 与访客 Cookie 隔离，切换账号时撤销该浏览器旧会话。私有资源与退出操作必须携带 X-Expected-User。
+首次加载时调用 `GET /auth/options`。未登录时无需创建身份。登录页点选账号会发送 `X-Profile: USER` 和该账号的公开凭据。后端只接受标记为 demo 的 demo01、demo02，关闭 DEMO_ACCOUNTS 后同样拒绝已有会话。登录失败返回 401 INVALID_LOGIN，不提供注册或访客创建接口。
 
-首次选择访客档案调用 `GET /me`，成功返回 `{"id":"u1","expiresAt":"2027-01-17T12:00:00.000Z"}`。没有用过的档案收到 401 后调用 `POST /identities`，返回同结构。Java 生成 32 字节随机凭据，仅以所选档案的 `mc_a` 或 `mc_b` Cookie 返回。设置 HttpOnly、SameSite=Strict、Path=/api/v1、无 Domain，固定有效期 30 天。HTTPS 强制 Secure，仅本机 HTTP 演示可关闭。即使另一档案有效也不得回退使用。
+登录成功及 /me 返回 id、username、displayName、demo、expiresAt。切换账号时撤销该浏览器旧会话。Java 使用 32 字节随机令牌，设置 `mc_user` Cookie，HttpOnly、SameSite=Strict、Path=/api/v1、无 Domain，有效期 12 小时。HTTPS 强制 Secure，仅本机 HTTP 演示可关闭。退出操作撤销当前会话并清除 Cookie。
 
-所有写请求包括初始化都要求受信的精确 Origin 和有效 X-Profile，拒绝缺失或跨源请求，不开放跨域凭据访问。私有请求未认证或过期返回 401，档案与预期身份不符返回 409，均不得读取或写入其他人的数据。已用档案失效时须明确提示后才能新建。临时断网保留档案并允许重试。其他用户的任务和结果按不存在处理。私有图片用携带档案头的同源 fetch 获取，预览关闭回收对象 URL。原件不开放静态目录。
+所有写请求校验 Origin。仅在 COOKIE_SECURE=false 且配置为带端口的本地 HTTP 回环地址时允许 localhost 与 127.0.0.1 同端口互换。其他环境精确匹配配置来源。未认证或过期返回 401，预期身份不符返回 409。其他账号的任务和结果按不存在处理。私有图片用携带身份头的同源 fetch 获取，预览关闭回收对象 URL。原件不开放静态目录。
 
 ## 3. 分类与模板（R-02、R-03）
 
@@ -154,7 +153,7 @@ Java 在业务处理前按「客户端 IP + HTTP 方法 + Spring 路由模板」
 
 | HTTP | code | 客户端行为 |
 | --- | --- | --- |
-| 400 | INVALID_REQUEST（含缺失或无效的档案头、缺少预期身份）、INVALID_IMAGE、INVALID_IMAGE_DIMENSIONS、INVALID_CURSOR、INVALID_IDEMPOTENCY_KEY、INVALID_IMAGE_COUNT、INVALID_DEMO_OPTION | 指向具体输入，保留其余有效选择 |
+| 400 | INVALID_REQUEST（含登录时缺失或无效的身份头、缺少预期身份）、INVALID_IMAGE、INVALID_IMAGE_DIMENSIONS、INVALID_CURSOR、INVALID_IDEMPOTENCY_KEY、INVALID_IMAGE_COUNT、INVALID_DEMO_OPTION | 指向具体输入，保留其余有效选择 |
 | 401 | UNAUTHORIZED | 暂停该身份的私有查询，进入身份恢复流程 |
 | 403 | ORIGIN_DENIED / DEMO_DISABLED | 拒绝非受信来源，或移除已禁用的演示选项 |
 | 404 | TEMPLATE_NOT_FOUND、TASK_NOT_FOUND、RESULT_NOT_FOUND | 模板可返回列表，任务可刷新记录，图片可重新加载 |

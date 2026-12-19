@@ -1,23 +1,23 @@
 # MaterialCraft · 素材制作网站
 
-在项目根目录执行 `docker compose up --build`，待四个服务就绪后打开 [MaterialCraft](http://localhost:3000)。首次使用无需配置密钥。进入「旅行明信片」，从 [examples/uploads](examples/uploads) 选择两张图片，提交后可以继续浏览、再次制作或查看记录。默认七步各延时 3 秒，另计排队、读图、合成与写盘耗时。
+在项目根目录执行 `docker compose up --build`，待四个服务就绪后打开 [MaterialCraft](http://localhost:3000)。首次使用无需配置密钥。进入「旅行明信片」并点选一个测试账号，从 [examples/uploads](examples/uploads) 选择两张图片，提交后可以继续浏览、再次制作或查看记录。默认七步各延时 3 秒，另计排队、读图、合成与写盘耗时。
 
 网站以 Java 和 MySQL 执行持久化任务，使用 Java2D 按模板合成实际上传的图片。原图和成品保存在独立文件卷。验收结果及未验证项见[验收记录](docs/Acceptance.md)。
 
-本轮功能验收提交为 `583aa8e`，包含后端提交 `5a8bfb6`。后续交付说明与测试记录随源码包提供。
+本轮共享账号及界面验收提交为 `75cd614`，包含后端提交 `1979230`。
 
 ## 登录和下载
 
-打开 [登录页](http://localhost:3000/login)，点击演示账号卡片填入账号密码，然后点「登录」。也可注册私人账号，或保留访客身份直接制作。
+打开 [登录页](http://localhost:3000/login)，点选林溪或陆遥即可登录，无需输入密码。未登录可浏览模板。制作、历史和个人主页均可直接选择账号。本站不开放注册。
 
 | 演示用户 | 账号 | 公开演示密码 |
 | --- | --- | --- |
 | 林溪 | `demo01` | `CraftDemo01` |
 | 陆遥 | `demo02` | `CraftDemo02` |
 
-两个账号的记录相互隔离。**同一演示账号的所有使用者都可查看和下载该账号的作品，请勿上传私人照片。** 正式私有服务应设置 `DEMO_ACCOUNTS=false` 和 `DEMO_ENABLED=false`。私人账号使用独立身份，密码只保存带随机盐的 PBKDF2 摘要。登录会话有效期 12 小时，退出时服务端立即撤销该会话。访客历史留在原档案。
+两个账号各有独立记录，任何人都可切换使用。**同一账号的所有使用者都可查看和下载该账号的作品，请勿上传私人照片。** 登录有效期 12 小时，退出立即撤销当前会话。旧版访客及其他账号的数据保留在原身份下，不转入共享账号。
 
-在「个人主页」查看账号、加入时间及全部任务统计。任务卡可展开「制作流程」，查看排队、每个阶段的开始时间、实际用时以及终态。成功后点击缩略图预览或点「下载」保存 1200 × 1500 JPEG。勾选成品后点「批量下载 ZIP」，每批 1–20 张，成品文件总量上限 64 MiB。全选只覆盖已加载的成品，超过上限时选前 20 张。
+登录后点击右上角头像进入个人主页，查看账号、作品及任务统计，也可切换账号或退出。任务卡可展开「制作流程」，查看排队、每个阶段的开始时间、实际用时以及终态。成功后点击缩略图预览或点「下载」保存 1200 × 1500 JPEG。勾选成品后点「批量下载 ZIP」，每批 1–20 张，成品文件总量上限 64 MiB。全选只覆盖已加载的成品，超过上限时选前 20 张。
 
 ## 文档导航
 
@@ -87,7 +87,7 @@ compose.prod.yaml
 | 查看就绪状态和日志 | `docker compose ps`、`docker compose logs --tail=100 mysql redis api web` |
 | 停止并保留数据 | `docker compose --profile checks down` |
 
-检查服务封装完整步骤，具体 npm、Maven 命令和 CI 触发方式见[工程交付](docs/Delivery.md)。镜像构建默认通过 [backend/settings.xml](backend/settings.xml) 和 [frontend/.npmrc](frontend/.npmrc) 使用腾讯云 Maven 与 npm 镜像，其他网络环境可直接替换这两个文件。浏览器打开 `http://localhost:3000`，同源 `/api/v1` 由 web 代理至 `http://api:8080/api/v1`。Java 通过 Compose 内部网络连接 `jdbc:mysql://mysql:3306/materialcraft`。浏览器不使用容器服务名。 访问地址请使用 localhost，切换为其他域名或端口时同步设置 TRUSTED_ORIGIN。
+检查服务封装完整步骤，具体 npm、Maven 命令和 CI 触发方式见[工程交付](docs/Delivery.md)。镜像构建默认通过 [backend/settings.xml](backend/settings.xml) 和 [frontend/.npmrc](frontend/.npmrc) 使用腾讯云 Maven 与 npm 镜像，其他网络环境可直接替换这两个文件。浏览器打开 `http://localhost:3000`，同源 `/api/v1` 由 web 代理至 `http://api:8080/api/v1`。Java 通过 Compose 内部网络连接 `jdbc:mysql://mysql:3306/materialcraft`。浏览器不使用容器服务名。本机 HTTP 且 COOKIE_SECURE=false 时，来源配置为 localhost 或 127.0.0.1 可使用同端口的另一地址，两个地址分别登录。其他域名或端口须同步设置 TRUSTED_ORIGIN。
 
 ### 非敏感配置示例
 
@@ -103,13 +103,13 @@ compose.prod.yaml
 | MYSQL_ROOT_PASSWORD | demo_root_only | 仅 MySQL 首次初始化 |
 | SPRING_DATASOURCE_URL | jdbc:mysql://mysql:3306/materialcraft | Java，库名须与 MYSQL_DATABASE 同步 |
 | STORAGE_ROOT | /data/materialcraft | Java 上传与结果的命名卷挂载点 |
-| DEMO_ACCOUNTS | true | 允许两个公开演示账号登录和使用既有会话 |
+| DEMO_ACCOUNTS | true | 设为 false 时禁用全部登录及现有会话的访问，无法制作和查看记录 |
 | DEMO_ENABLED | true | Java 是否接受每项任务的演示参数 |
 | DEMO_STEP_MS | 3000 | Java 每步默认模拟耗时，范围 0–30000 |
 
 Compose 将应用账号与密码分别映射到 `SPRING_DATASOURCE_USERNAME`、`SPRING_DATASOURCE_PASSWORD`。Compose 自带本机演示默认值，允许用本地环境文件覆盖。示例均非真实凭据。
 
-**初始化**　首装空卷按文件名依次建表、写入 3 类 6 个模板。每个模板准备同 ID 的 JPG 封面与结果样图。examples/uploads 包含 3 张合规图片，含 PNG 和 JPEG。首位访客创建独立身份，初始历史为空。再次启动保留 MySQL 和素材卷。Java 启动会执行 [upgrade.sql](backend/src/main/resources/upgrade.sql) 升级旧卷并建立账号和会话表，升级前先备份数据库与文件卷，详见[数据设计](docs/Database.md)和 [MySQL 容器说明](https://dev.mysql.com/doc/refman/8.4/en/docker-mysql-more-topics.html)。
+**初始化**　首装空卷按文件名依次建表、写入 3 类 6 个模板。每个模板准备同 ID 的 JPG 封面与结果样图。examples/uploads 包含 3 张合规图片，含 PNG 和 JPEG。首次启动初始化两个共享测试账号，历史为空。再次启动保留 MySQL 和素材卷。Java 启动会执行 [upgrade.sql](backend/src/main/resources/upgrade.sql) 升级旧卷并建立账号和会话表，升级前先备份数据库与文件卷，详见[数据设计](docs/Database.md)和 [MySQL 容器说明](https://dev.mysql.com/doc/refman/8.4/en/docker-mysql-more-topics.html)。
 
 ### Redis 接口限流
 
@@ -119,7 +119,7 @@ Compose 将应用账号与密码分别映射到 `SPRING_DATASOURCE_USERNAME`、`
 | --- | ---: | --- |
 | RATE_TRUSTED_PROXY | web | API 只信任与该主机名或地址匹配的直连上游传入客户端 IP |
 | RATE_WINDOW_SECONDS | 60 | 窗口秒数 |
-| RATE_IDENTITIES | 10 | 创建访客、登录、注册、批量下载分别计数 |
+| RATE_IDENTITIES | 10 | 登录、批量下载分别计数 |
 | RATE_UPLOAD | 30 | POST /assets |
 | RATE_SUBMIT | 20 | POST /tasks |
 | RATE_POLL | 1200 | GET /tasks/{id} |
@@ -135,8 +135,8 @@ Compose 将应用账号与密码分别映射到 `SPRING_DATASOURCE_USERNAME`、`
 
 | 调用 | 关键字段 |
 | --- | --- |
-| POST /identities、GET /me | 以 X-Profile 选档案，创建时设置 HttpOnly Cookie，返回 id、expiresAt。其余私有接口同时校验 X-Expected-User |
-| POST /auth/login、/auth/register、/auth/logout | 登录和注册提交 username、password，返回身份并设置 Cookie。退出注销当前会话 |
+| GET /auth/options、GET /me | 前者返回 demos 和 person（未登录时为 null），后者以 X-Profile: USER 查询当前账号。其余私有接口同时校验 X-Expected-User |
+| POST /auth/login、/auth/logout | 登录提交共享账号的 username、password，设置 HttpOnly Cookie。退出注销当前会话 |
 | GET /profile | joinedAt、total、active、succeeded、failed，当前身份的全量统计 |
 | GET /categories | items 中每项包含分类 id 和 name |
 | GET /templates | 可按 categoryId 筛选，items 中每项包含模板 id、title、coverUrl、requiredImageCount 等 |
@@ -152,7 +152,7 @@ Java 在事务中保存任务后立即返回。后台单线程领取 QUEUED，�
 
 ## 4. 演示手册
 
-所有路径相对站点根目录。以本机身份 A 开始，每次进入下列制作链接后选择合规素材并点击「开始制作」。当前链接的演示参数适用于该页面的每次提交，去掉参数恢复默认，已受理任务保留自己的设置。建议先用默认成功流程核对环境。
+所有路径相对站点根目录。以 demo01 登录后开始，每次进入下列制作链接后选择合规素材并点击「开始制作」。当前链接的演示参数适用于该页面的每次提交，去掉参数恢复默认，已受理任务保留自己的设置。建议先用默认成功流程核对环境。
 
 | 场景 | 操作 | 预期 |
 | --- | --- | --- |
@@ -165,9 +165,9 @@ Java 在事务中保存任务后立即返回。后台单线程领取 QUEUED，�
 | 刷新与关页 | 慢任务运行中刷新，随后关页，稍后用相同浏览器访问 `/history` | 刷新恢复进度，关页期间仍执行，重开可查看结果 |
 | 查询异常 | 受理后临时阻断某一任务详情请求，再解除并点击重新查询 | 保留阶段和其他卡片，恢复查询后显示服务端状态 |
 | 提交响应丢失 | 在隔离环境让服务端已受理的请求丢失响应，再点击「确认原提交」 | 原键返回同一个任务 ID，历史中只有一条，主动再次制作才会新增任务 |
-| 个人隔离 | A 创建任务，顶栏切换 B，创建另一项，再切回 A | 两组历史独立，原任务在切换期间继续处理 |
+| 账号隔离 | demo01 创建任务，从个人主页切换 demo02，创建另一项，再切回 demo01 | 两组历史独立，原任务在切换期间继续处理 |
 
-A/B 为同一浏览器的独立匿名档案，分别使用有效期 30 天的 HttpOnly Cookie。Java 只保存凭据摘要，按身份限定素材、历史和结果。刷新使用当前档案，重开默认 A，可切回 B。凭据被清除或到期后无法找回该身份。共享浏览器可主动切换档案，只适用于本机演示。
+刷新使用当前会话。清除 Cookie 或会话到期后，重新点选原账号即可查看该账号的历史。使用不同浏览器或设备登录同一账号，也能查看相同记录。
 
 ## 5. 部署、回滚与限制
 
