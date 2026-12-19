@@ -10,14 +10,14 @@ import {
   Sun,
   WandSparkles,
 } from 'lucide-react';
-import { api, reason, type Template } from '../lib/api';
+import { api, reason, type Session, type Template } from '../lib/api';
 
-export function useRead<T>(path: string) {
+export function useRead<T>(path: string, session?: Session, revision?: string) {
   const [tries, retry] = useState(0);
   const [state, set] = useState<{ path: string; tries: number; data?: T; error?: string }>();
   useEffect(() => {
     const scope = new AbortController();
-    api<T>(path, { signal: scope.signal })
+    api<T>(path, { signal: scope.signal }, session)
       .then((data) => {
         if (!scope.signal.aborted) set({ path, tries, data });
       })
@@ -25,7 +25,7 @@ export function useRead<T>(path: string) {
         if (!scope.signal.aborted) set({ path, tries, error: reason(e) });
       });
     return () => scope.abort();
-  }, [path, tries]);
+  }, [path, tries, session, revision]);
   return {
     ...(state?.path === path && state?.tries === tries ? state : {}),
     retry: () => retry((i) => i + 1),

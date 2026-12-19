@@ -1,7 +1,27 @@
 import { useEffect, useState, useSyncExternalStore, useRef } from 'react';
 import Link from 'next/link';
-import { Clock3, LoaderCircle, Maximize2, RefreshCw, TriangleAlert, X, Images } from 'lucide-react';
-import { result, stages, type Session, type Task } from '../../lib/api';
+import {
+  Clock3,
+  LoaderCircle,
+  Maximize2,
+  RefreshCw,
+  TriangleAlert,
+  X,
+  Images,
+  Download,
+  FileArchive,
+} from 'lucide-react';
+import {
+  download,
+  reason,
+  result,
+  hints,
+  phaseList,
+  stages,
+  type Session,
+  type Task,
+} from '../../lib/api';
+import { ProfileHeader, Timeline } from './overview';
 import { Tracker } from './tracker';
 
 function Artwork({ task, session }: { task: Task; session: Session }) {
@@ -86,33 +106,84 @@ function Job({ task: t, session }: { task: Task; session: Session }) {
     return (
       <div className="jobCenter">
         <Clock3 />
-        等待处理
+        <strong>等待处理</strong>
+        {t.ahead != null && (
+          <span>{t.ahead ? '前方还有 ' + t.ahead + ' 个任务' : '即将开始制作'}</span>
+        )}
+        {!!t.stepMs && <span>制作约 {(phaseList.length * t.stepMs) / 1000} 秒，另计排队时间</span>}
       </div>
     );
-  const step = Object.keys(stages).indexOf(t.stage!) + 1;
+  const step = phaseList.indexOf(t.stage!) + 1;
   return (
     <div className="jobCenter">
       <LoaderCircle className="spin" />
       <strong>{stage}</strong>
-      <span>处理中 · {step}/3</span>
+      <span>{hints[t.stage!]}</span>
+      <span>
+        处理中 · 第 {step} / {phaseList.length} 步
+      </span>
       <div className="steps">
-        {[1, 2, 3].map((n) => (
-          <i key={n} data-done={n <= step} />
+        {phaseList.map((n, index) => (
+          <i key={n} data-done={index < step - 1} data-current={index === step - 1} />
         ))}
       </div>
     </div>
   );
 }
 
-export function History({ tracker, session }: { tracker: Tracker; session: Session }) {
+export function History({
+  tracker,
+  session,
+  profile,
+}: {
+  tracker: Tracker;
+  session: Session;
+  profile?: boolean;
+}) {
+  const [selected, setSelected] = useState<string[]>([]);
+  const [downloading, setDownloading] = useState('');
+  const [downloadError, setDownloadError] = useState('');
+  const request = useRef<AbortController | null>(null);
+  useEffect(() => () => request.current?.abort(), []);
+
+  async function save(ids: string[], archive = false) {
+    if (request.current || !ids.length) return;
+    const scope = new AbortController();
+    request.current = scope;
+    setDownloading(archive ? 'archive' : ids[0]);
+    setDownloadError('');
+    try {
+      await download(ids, archive, session, scope.signal);
+      if (archive && !scope.signal.aborted) setSelected([]);
+    } catch (e) {
+      if (!scope.signal.aborted) setDownloadError(reason(e));
+    } finally {
+      if (!scope.signal.aborted) {
+        request.current = null;
+        setDownloading('');
+      }
+    }
+  }
   const { items, errors, loading, message, cursor } = useSyncExternalStore(
     tracker.subscribe,
     tracker.snapshot,
     tracker.snapshot,
   );
   useEffect(() => tracker.start(), [tracker]);
+  const ready = items.filter((t) => t.status === 'SUCCEEDED');
   return (
     <section className="history" id="history">
+      {profile && (
+        <ProfileHeader
+          session={session}
+          revision={
+            items
+              .filter((t) => t.status === 'RUNNING' || t.status === 'QUEUED')
+              .map((t) => t.id)
+              .join() + loading
+          }
+        />
+      )}
       <div className="heading">
         <h2>我的记录</h2>
         <button
@@ -124,6 +195,30 @@ export function History({ tracker, session }: { tracker: Tracker; session: Sessi
           <RefreshCw className={loading ? 'spin' : ''} />
         </button>
       </div>
+      {ready.length > 0 && (
+        <div className="batch">
+          <button
+            disabled={!!downloading}
+            onClick={() => setSelected(selected.length ? [] : ready.slice(0, 20).map((t) => t.id))}
+          >
+            {selected.length ? '取消选择' : ready.length > 20 ? '选前 20 张' : '全选成品'}
+          </button>
+          <small>已选 {selected.length} / 20</small>
+          <button
+            className="zip"
+            disabled={!selected.length || !!downloading}
+            onClick={() => save(selected, true)}
+          >
+            <FileArchive />
+            {downloading === 'archive' ? '打包中…' : '批量下载 ZIP'}
+          </button>
+        </div>
+      )}
+      {downloadError && (
+        <p role="alert" className="danger">
+          下载失败 · {downloadError}
+        </p>
+      )}
       {message && (
         <div className="notice" role="alert">
           {message}
@@ -146,7 +241,23 @@ export function History({ tracker, session }: { tracker: Tracker; session: Sessi
       )}
       <div className="jobs">
         {items.map((t) => (
-          <article key={t.id}>
+          <article key={t.id} data-selected={selected.includes(t.id)}>
+            {t.status === 'SUCCEEDED' && (
+              <label className="pick">
+                <input
+                  type="checkbox"
+                  checked={selected.includes(t.id)}
+                  aria-label={'选择成品 ' + t.templateTitle + ' ' + t.id.slice(0, 8)}
+                  disabled={!!downloading || (selected.length >= 20 && !selected.includes(t.id))}
+                  onChange={(event) => {
+                    const checked = event.target.checked;
+                    setSelected((ids) =>
+                      checked ? [...ids, t.id] : ids.filter((id) => id !== t.id),
+                    );
+                  }}
+                />
+              </label>
+            )}
             <div className="job" aria-live="polite">
               <Job task={t} session={session} />
             </div>
@@ -165,6 +276,15 @@ export function History({ tracker, session }: { tracker: Tracker; session: Sessi
                 {new Date(t.createdAt).toLocaleString('zh-CN', { hour12: false })}
               </time>
               <span title={t.id}>#{t.id.slice(0, 8)}</span>
+            </div>
+            <div className="jobActions">
+              <Timeline task={t} session={session} />
+              {t.status === 'SUCCEEDED' && (
+                <button disabled={!!downloading} onClick={() => save([t.id])}>
+                  <Download />
+                  {downloading === t.id ? '下载中' : '下载'}
+                </button>
+              )}
             </div>
           </article>
         ))}

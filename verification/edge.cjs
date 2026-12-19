@@ -11,7 +11,7 @@ const assert = require('node:assert/strict');
   const captured = [];
   p.setDefaultTimeout(10000);
   try {
-    await p.goto(base + '/templates/demo-pet?stepMs=1800');
+    await p.goto(base + '/templates/demo-pet?stepMs=900');
     await p.locator('input').setInputFiles('/uploads/pet.jpg');
     await p.route('**/api/v1/tasks', async (route) => {
       if (route.request().method() !== 'POST') return route.continue();

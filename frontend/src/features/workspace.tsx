@@ -8,6 +8,12 @@ import { api, ApiError, reason, valid, type Task, type Session, type Template } 
 import { History } from './tasks/history';
 import { Tracker } from './tasks/tracker';
 
+const slotNames: Record<string, string[]> = {
+  'demo-postcard': ['主图 · 上方', '特写 · 下方'],
+  'demo-diary': ['主图 · 上方', '片段 · 左下', '片段 · 右下'],
+  'demo-pair': ['第一只 · 上方', '第二只 · 下方'],
+};
+
 type Editor = { id: string; category?: string; failAt?: string; stepMs?: string };
 type Submission = {
   key: string;
@@ -185,9 +191,13 @@ export function Form({
         {t.maxFileSizeBytes / 1048576} MiB · 最长边 {t.maxImageSide}px ·{' '}
         <span style={{ whiteSpace: 'nowrap' }}>≤ {t.maxImagePixels / 10000} 万像素</span>
       </p>
+      {session.demo && (
+        <p className="notice">演示账号的作品可被其他体验者查看和下载，请使用非私密素材。</p>
+      )}
       <div className="slots">
         {slots.map((slot, i) => (
           <div key={i} className="slotWrap">
+            {slotNames[t.id]?.[i] && <small className="slotName">{slotNames[t.id][i]}</small>}
             <div className="slot">
               {slot && <img src={slot.url} alt={'图片 ' + (i + 1) + ' 预览'} />}
               <label className={slot ? 'replace' : ''}>
@@ -292,7 +302,8 @@ export function Form({
         )}
       </button>
       <small>
-        {!complete && !pending ? '请先完成全部图片上传 · ' : ''}模拟制作，结果为示例图片
+        {!complete && !pending ? '请先完成全部图片上传 · ' : ''}按顺序居中裁切 · 1200 × 1500 JPEG ·
+        共 7 步
       </small>
     </form>
   );
@@ -340,19 +351,27 @@ function Studio({
   );
 }
 
-function Panels({ session, editor }: { session: Session; editor?: Editor }) {
+function Panels({
+  session,
+  editor,
+  profile,
+}: {
+  session: Session;
+  editor?: Editor;
+  profile?: boolean;
+}) {
   const [tracker] = useState(() => new Tracker(session));
   return (
     <main className={'wrap ' + (editor ? 'workspace' : 'records')}>
       {editor && <Studio editor={editor} session={session} tracker={tracker} />}
-      <History tracker={tracker} session={session} />
+      <History tracker={tracker} session={session} profile={profile} />
     </main>
   );
 }
-export function Workspace({ editor }: { editor?: Editor }) {
+export function Workspace({ editor, profile }: { editor?: Editor; profile?: boolean }) {
   const session = useSession();
   return session ? (
-    <Panels session={session} key={session.id} editor={editor} />
+    <Panels session={session} key={session.id} editor={editor} profile={profile} />
   ) : (
     <div className="empty">正在等待身份确认…</div>
   );

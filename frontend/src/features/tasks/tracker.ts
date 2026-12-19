@@ -55,7 +55,10 @@ export class Tracker {
     const old = this.rows.get(task.id);
     if (old && (!active(old.task) || old.task.version > task.version)) return;
     this.cancel(task.id);
-    const latest = old?.task.version === task.version ? old.task : task;
+    // Queue position changes without a task transition. History pages omit it.
+    let latest = old?.task.version === task.version ? old.task : task;
+    if (latest.status === 'QUEUED' && task.status === 'QUEUED' && task.ahead != null)
+      latest = { ...latest, ahead: task.ahead };
     this.rows.set(task.id, { task: latest });
     if (active(latest)) this.schedule(task.id);
   }

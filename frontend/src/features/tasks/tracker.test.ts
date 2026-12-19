@@ -131,3 +131,27 @@ describe('personal task lifecycle', () => {
     expect(tracker.snapshot().items.every((t) => t.status === 'QUEUED')).toBe(true);
   });
 });
+
+it('accepts queue position updates without changing a task version or regressing to a stale list', async () => {
+  vi.useFakeTimers();
+  const tracker = new Tracker(session);
+  try {
+    tracker.accept(waiting('queued'));
+    tracker.accept({ ...waiting('queued'), ahead: 3 });
+    tracker.accept({ ...waiting('queued'), ahead: 1 });
+    tracker.accept(waiting('queued'));
+    expect(tracker.snapshot().items[0].ahead).toBe(1);
+    for (const [index, stage] of (
+      ['CHECK', 'PREPARE', 'LAYOUT', 'GENERATE', 'ENCODE', 'VERIFY', 'FINALIZE'] as const
+    ).entries()) {
+      tracker.accept({ ...waiting('queued'), version: index + 1, status: 'RUNNING', stage });
+      expect(tracker.snapshot().items[0].stage).toBe(stage);
+    }
+    tracker.accept({ ...success('queued'), version: 8 });
+    tracker.accept({ ...waiting('queued'), ahead: 1 });
+    expect(tracker.snapshot().items[0].status).toBe('SUCCEEDED');
+    expect(vi.getTimerCount()).toBe(0);
+  } finally {
+    vi.useRealTimers();
+  }
+});
