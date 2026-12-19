@@ -1,8 +1,23 @@
 # MaterialCraft · 素材制作网站
 
-在项目根目录执行 `docker compose up --build`，待四个服务就绪后打开 [MaterialCraft](http://localhost:3000)。首次使用无需配置密钥。进入「旅行明信片」，从 [examples/uploads](examples/uploads) 选择两张图片，提交后可以继续浏览、再次制作或查看记录。默认每个阶段约 3 秒。
+在项目根目录执行 `docker compose up --build`，待四个服务就绪后打开 [MaterialCraft](http://localhost:3000)。首次使用无需配置密钥。进入「旅行明信片」，从 [examples/uploads](examples/uploads) 选择两张图片，提交后可以继续浏览、再次制作或查看记录。默认七步各延时 3 秒，另计排队、读图、合成与写盘耗时。
 
-网站以 Java 和 MySQL 执行持久化任务，使用内置样图模拟生成。上传会实际保存到本机数据卷。当前提供 GitHub 仓库和源码压缩包，验收结果及未验证项见[验收记录](docs/Acceptance.md)。
+网站以 Java 和 MySQL 执行持久化任务，使用 Java2D 按模板合成实际上传的图片。原图和成品保存在独立文件卷。验收结果及未验证项见[验收记录](docs/Acceptance.md)。
+
+本轮功能验收提交为 `583aa8e`，包含后端提交 `5a8bfb6`。后续交付说明与测试记录随源码包提供。
+
+## 登录和下载
+
+打开 [登录页](http://localhost:3000/login)，点击演示账号卡片填入账号密码，然后点「登录」。也可注册私人账号，或保留访客身份直接制作。
+
+| 演示用户 | 账号 | 公开演示密码 |
+| --- | --- | --- |
+| 林溪 | `demo01` | `CraftDemo01` |
+| 陆遥 | `demo02` | `CraftDemo02` |
+
+两个账号的记录相互隔离。**同一演示账号的所有使用者都可查看和下载该账号的作品，请勿上传私人照片。** 正式私有服务应设置 `DEMO_ACCOUNTS=false` 和 `DEMO_ENABLED=false`。私人账号使用独立身份，密码只保存带随机盐的 PBKDF2 摘要。登录会话有效期 12 小时，退出时服务端立即撤销该会话。访客历史留在原档案。
+
+在「个人主页」查看账号、加入时间及全部任务统计。任务卡可展开「制作流程」，查看排队、每个阶段的开始时间、实际用时以及终态。成功后点击缩略图预览或点「下载」保存 1200 × 1500 JPEG。勾选成品后点「批量下载 ZIP」，每批 1–20 张，成品文件总量上限 64 MiB。全选只覆盖已加载的成品，超过上限时选前 20 张。
 
 ## 文档导航
 
@@ -41,6 +56,7 @@ frontend/
   Dockerfile
 backend/
   src/main/java/               Java Web、服务、Mapper、执行器
+  src/main/resources/upgrade.sql  启动时升级旧库并初始化账号
   src/main/resources/demo/     covers、samples
   src/test/                    JUnit 与 MySQL 集成测试
   pom.xml
@@ -87,12 +103,13 @@ compose.prod.yaml
 | MYSQL_ROOT_PASSWORD | demo_root_only | 仅 MySQL 首次初始化 |
 | SPRING_DATASOURCE_URL | jdbc:mysql://mysql:3306/materialcraft | Java，库名须与 MYSQL_DATABASE 同步 |
 | STORAGE_ROOT | /data/materialcraft | Java 上传与结果的命名卷挂载点 |
+| DEMO_ACCOUNTS | true | 允许两个公开演示账号登录和使用既有会话 |
 | DEMO_ENABLED | true | Java 是否接受每项任务的演示参数 |
 | DEMO_STEP_MS | 3000 | Java 每步默认模拟耗时，范围 0–30000 |
 
 Compose 将应用账号与密码分别映射到 `SPRING_DATASOURCE_USERNAME`、`SPRING_DATASOURCE_PASSWORD`。Compose 自带本机演示默认值，允许用本地环境文件覆盖。示例均非真实凭据。
 
-**初始化**　首装空卷按文件名依次建表、写入 3 类 6 个模板。每个模板准备同 ID 的 JPG 封面与结果样图。examples/uploads 包含 3 张合规图片，含 PNG 和 JPEG。首位访客创建独立身份，初始历史为空。再次启动保留 MySQL 和素材卷。旧卷变更走显式迁移，详见[数据设计](docs/Database.md)和 [MySQL 容器说明](https://dev.mysql.com/doc/refman/8.4/en/docker-mysql-more-topics.html)。
+**初始化**　首装空卷按文件名依次建表、写入 3 类 6 个模板。每个模板准备同 ID 的 JPG 封面与结果样图。examples/uploads 包含 3 张合规图片，含 PNG 和 JPEG。首位访客创建独立身份，初始历史为空。再次启动保留 MySQL 和素材卷。Java 启动会执行 [upgrade.sql](backend/src/main/resources/upgrade.sql) 升级旧卷并建立账号和会话表，升级前先备份数据库与文件卷，详见[数据设计](docs/Database.md)和 [MySQL 容器说明](https://dev.mysql.com/doc/refman/8.4/en/docker-mysql-more-topics.html)。
 
 ### Redis 接口限流
 
@@ -102,7 +119,7 @@ Compose 将应用账号与密码分别映射到 `SPRING_DATASOURCE_USERNAME`、`
 | --- | ---: | --- |
 | RATE_TRUSTED_PROXY | web | API 只信任与该主机名或地址匹配的直连上游传入客户端 IP |
 | RATE_WINDOW_SECONDS | 60 | 窗口秒数 |
-| RATE_IDENTITIES | 10 | POST /identities |
+| RATE_IDENTITIES | 10 | 创建访客、登录、注册、批量下载分别计数 |
 | RATE_UPLOAD | 30 | POST /assets |
 | RATE_SUBMIT | 20 | POST /tasks |
 | RATE_POLL | 1200 | GET /tasks/{id} |
@@ -119,15 +136,19 @@ Compose 将应用账号与密码分别映射到 `SPRING_DATASOURCE_USERNAME`、`
 | 调用 | 关键字段 |
 | --- | --- |
 | POST /identities、GET /me | 以 X-Profile 选档案，创建时设置 HttpOnly Cookie，返回 id、expiresAt。其余私有接口同时校验 X-Expected-User |
+| POST /auth/login、/auth/register、/auth/logout | 登录和注册提交 username、password，返回身份并设置 Cookie。退出注销当前会话 |
+| GET /profile | joinedAt、total、active、succeeded、failed，当前身份的全量统计 |
 | GET /categories | items 中每项包含分类 id 和 name |
 | GET /templates | 可按 categoryId 筛选，items 中每项包含模板 id、title、coverUrl、requiredImageCount 等 |
 | GET /templates/{id}、GET /covers/{id} | 详情含 description、acceptedMimeTypes、maxFileSizeBytes，封面接口返回图片 |
 | POST /assets | multipart 上传 templateId、file，返回 id、mimeType、sizeBytes 与 templateId |
 | POST /tasks | Idempotency-Key、templateId 和按位置排列的 assetIds，新建 202，同键同内容重放 200，返回 Task |
 | GET /tasks、GET /tasks/{id} | 按 limit 和 cursor 读取 items、nextCursor，首页另含 activeItems。单项含 id、status、stage、version、createdAt、resultUrl、failure 等 |
-| GET /tasks/{id}/result | 当前身份成功任务的图片二进制 |
+| GET /tasks/{id}/events | 读取当前任务事件，按 version 排序 |
+| GET /tasks/{id}/result | 当前身份成功任务的图片二进制，支持 ?download=true |
+| POST /tasks/archive | taskIds 数组，整批校验通过后按所选顺序返回 ZIP |
 
-Java 在事务中保存任务后立即返回。后台单线程领取 QUEUED，按 CHECK（素材检查）、GENERATE（模拟生成）、FINALIZE（结果整理）依次执行 RUNNING 阶段。每步都有数据库记录。成功写入 SUCCEEDED 和结果引用，失败写入 FAILED、所在阶段及原因并停止。查询只读。浏览器在制作和记录页分别跟踪未完成任务，查询异常保留上次状态并允许恢复。
+Java 在事务中保存任务后立即返回。后台单线程领取 QUEUED，按 CHECK（素材检查）、PREPARE（图片解码）、LAYOUT（版式编排）、GENERATE（画面合成）、ENCODE（JPEG 编码）、VERIFY（成品校验）、FINALIZE（结果整理）依次执行 RUNNING 阶段。每步都有数据库记录。成功写入 SUCCEEDED 和结果引用，失败写入 FAILED、所在阶段及原因并停止。查询只读。浏览器在制作页、记录页和个人主页跟踪未完成任务，查询异常保留上次状态并允许恢复。
 
 ## 4. 演示手册
 
@@ -135,10 +156,11 @@ Java 在事务中保存任务后立即返回。后台单线程领取 QUEUED，�
 
 | 场景 | 操作 | 预期 |
 | --- | --- | --- |
-| 成功 | 打开 `/templates/demo-postcard`，上传两张图后提交 | 受理即可继续使用网站，三步完成后点击卡片预览 |
+| 成功 | 打开 `/templates/demo-postcard`，上传两张图后提交 | 受理即可继续使用网站，七步完成后点击卡片预览 |
 | 检查失败 | `/templates/demo-pet?failAt=CHECK`，上传一张图 | 失败留在素材检查 |
+| 解码、排版、编码或校验失败 | 将 `failAt` 依次改为 `PREPARE`、`LAYOUT`、`ENCODE`、`VERIFY` | 流程在对应位置终止，不提供下载 |
 | 生成失败 | `/templates/demo-pet?failAt=GENERATE` | 经过检查，生成失败，无整理 |
-| 整理失败 | `/templates/demo-pet?failAt=FINALIZE` | 经过前两步，整理失败，无结果图 |
+| 整理失败 | `/templates/demo-pet?failAt=FINALIZE` | 经过前六步，整理失败，无结果图 |
 | 调速与多任务 | `/templates/demo-pet?stepMs=5000`，受理后复用就绪素材再提交一次 | 不同 ID，通常一项处理、一项等待。每步约 5 秒，终态分别停止跟踪 |
 | 刷新与关页 | 慢任务运行中刷新，随后关页，稍后用相同浏览器访问 `/history` | 刷新恢复进度，关页期间仍执行，重开可查看结果 |
 | 查询异常 | 受理后临时阻断某一任务详情请求，再解除并点击重新查询 | 保留阶段和其他卡片，恢复查询后显示服务端状态 |
@@ -153,9 +175,9 @@ A/B 为同一浏览器的独立匿名档案，分别使用有效期 30 天的 Ht
 
 交付时以验收 commit 构建镜像，备份数据库和文件卷，按 MySQL、Java、Web 顺序启动并核查新旧任务。异常时先停写，恢复匹配的上一版镜像和配置，必要时配套恢复数据及文件。详见[发布与回滚步骤](docs/Delivery.md)。
 
-- **已完成**　前后端源码、数据库初始化、JPEG 和 PNG 示例、容器、CI 配置与核心测试。本地容器中 19 项 Java 测试、10 项前端测试、lint、类型检查及生产构建通过，覆盖 Redis 限流和 Next.js 代理转发边界。
+- **已完成**　前后端源码、数据库初始化、JPEG 和 PNG 示例、容器、CI 配置与核心测试。本地容器中 28 项 Java 测试、14 项前端测试、lint、类型检查及生产构建通过，覆盖 Redis 限流和 Next.js 代理转发边界。
 - **验证范围**　本机容器已运行浏览器联调，并验证经由 Web 代理连续请求时 120 次后返回 429、Redis 中断返回 503、恢复后返回 200。未触发远程 Actions，未做生产发布、真实磁盘耗尽或压力测试。持续无法确认事务时执行器暂停领取，需排查数据库与事件一致性后重启。
-- **已知限制**　单实例串行执行，Redis 采用固定窗口且重启会清空计数，分页历史和有上限的并发跟踪，样图模拟结果。服务重启不续跑，遗留任务记为中断失败。提交支持同键确认，业务步骤不自动重试。保留已登记素材，尚无跨设备账号或容量扩展方案。
+- **已知限制**　单实例串行执行，Redis 采用固定窗口且重启会清空计数，分页历史和有上限的并发跟踪，模板固定、按中心裁切，未接入真实 AI，未按 EXIF 自动旋转。服务重启不续跑，遗留任务记为中断失败。提交支持同键确认，业务步骤不自动重试。保留已登记素材，尚无密码找回、邮箱验证、自动过期清理素材或水平扩展方案。
 - **取舍**　任务队列与状态继续由 MySQL 保存，Redis 只承担短周期限流计数。代价是多一个运行依赖，并在 Redis 不可用时按 503 关闭业务接口。小规模演示使用数据库队列和轮询，方便按任务核查步骤。
 
 ## 6. 投入、AI 与来源记录
@@ -163,7 +185,8 @@ A/B 为同一浏览器的独立匿名档案，分别使用有效期 30 天的 Ht
 | 环节 | 本次实际投入 | 说明 |
 | --- | --- | --- |
 | 需求分析、设计与文档 | 未独立计时 | 先前完成，未计入本轮开发时长 |
-| 开发、验证、交付整理 | 本轮约 20 分钟墙钟时间 | 依据本机 21:31 开始的容器和工作区记录估算，包括工具生成、依赖下载、构建、测试与修正，工作有重叠，未按人工工时折算 |
+| 账号、七阶段制作、下载与联调 | 本轮约 15 分钟墙钟时间 | 依据隔离容器构建与测试记录估算，包含实现与回归 |
+| 初版开发、验证、交付整理 | 初版约 20 分钟墙钟时间 | 依据本机 21:31 开始的容器和工作区记录估算，包括工具生成、依赖下载、构建、测试与修正，工作有重叠，未按人工工时折算 |
 
 **AI 工作流**　使用 Codex 读取项目需求、参考图与接口约定，拆为数据库、Java 受理与执行、React 状态管理、Redis 限流及容器交付。由 Codex 生成和修改实现、测试与文档，运行容器检查并查看页面截图、接口响应和任务事件。例如首次就绪探针匹配了 HTTP 原因短语，Tomcat 实际只返回状态码 200，导致容器被判未就绪。查看原始响应后将探针改为检查状态码，重新构建确认四个服务 healthy。另用浏览器在服务器完成受理后丢弃响应，确认按原键重试得到同一个任务，并模拟查询 503，验证刷新与恢复。限流则通过 Web 代理发送变化但伪造的 IP 头，确认仍共享同一额度，并实际停止 Redis 验证 503 与恢复。
 

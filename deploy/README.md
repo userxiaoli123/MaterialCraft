@@ -22,6 +22,8 @@ API 由 Caddy 直接转发，Caddy 用 `{remote_host}` 覆盖 `X-MC-Client-IP`�
 
 ## 1. 准备配置
 
+从三阶段版本升级前，先停写、等待任务结束并备份 MySQL 与文件卷。Java 启动时执行 [upgrade.sql](../backend/src/main/resources/upgrade.sql) 扩展枚举并建立账号表。无需重置数据卷。旧版本不能直接读取新增阶段，回滚限制见[交付文档](../docs/Delivery.md)。
+
 在仓库根目录执行：
 
 ```bash
@@ -42,6 +44,7 @@ openssl rand -hex 24
 | `CADDY_TLS_CERT` | `/opt/material-craft-caddy-certs/fullchain.pem` | Caddy 容器内看到的证书链路径 |
 | `CADDY_TLS_KEY` | `/opt/material-craft-caddy-certs/privkey.pem` | Caddy 容器内看到的私钥路径 |
 | `CADDY_SITE_OUTPUT` | 留空 | 通常留空，生成到 `deploy/caddy/MaterialCraft.generated.caddy` |
+| `DEMO_ACCOUNTS` | `true` | 两个演示账号的作品分别共享。私有部署请改为 `false`，关闭后已有演示会话也不能继续使用 |
 | `DEMO_ENABLED` | `true` | 验收演示保持 `true`，正式关闭模拟入口时改为 `false` |
 
 `.env.production` 已被 `.gitignore` 忽略，不会进入 Git 或源码压缩包。不要提交真实密码。
@@ -147,7 +150,7 @@ docker logs --tail=100 materialcraft-api
 
 - 模板列表和 6 张封面可以加载。
 - 首次访问创建匿名身份，Cookie 带 `Secure` 属性。
-- 上传两张图片并提交后，三步任务可以完成并预览结果。
+- 上传两张图片并提交后，七步任务可以完成，支持预览、单张下载和勾选下载 ZIP。
 - A/B 档案历史互相隔离。
 - 连续请求超过配置额度后返回 429，`Retry-After` 有值。
 

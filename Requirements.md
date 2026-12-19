@@ -21,6 +21,8 @@ A visitor can select a template, upload the required images, submit several jobs
 | `/` 模板库 | 浏览、筛选、进入详情 | 默认全部。分类写入地址栏，返回列表恢复选择。可直达我的记录 |
 | `/templates/{templateId}` 制作页 | 查要求、传图、提交，观察多个任务 | 详情与个人历史分区加载。右栏为当前身份的全部任务，跨模板展示。离开可丢弃未提交的草稿 |
 | `/history` 我的记录 | 重新进入、追踪进度、预览结果 | 无需再次选择模板。刷新从服务端恢复，默认新任务在前 |
+| `/login` 登录 | 使用两个演示账号或注册私人账号 | 说明共享风险，校验凭据后进入个人主页 |
+| `/profile` 个人主页 | 查看加入时间、账号、全量任务统计与作品 | 可切换账号、退出并返回原访客档案，切换后取消原身份的请求 |
 | 全局身份菜单 | 查看当前身份，在 A、B 间切换 | 首次默认 A，切换立即清空旧视图，重新加载目标身份。提示未提交的选择会清空 |
 
 ### R-01 · 技术职责
@@ -46,7 +48,7 @@ Users can filter Java-provided templates by category and open a card to see its 
 | 宠物写真 `pets` | `demo-pet` | 萌宠写真 | 1 | JPEG、PNG |
 | 宠物写真 | `demo-pair` | 双宠合影 | 2 | JPEG、PNG |
 
-验收时应能在离线运行的已构建容器中加载全部本地资源。示例结果允许按模板固定，应标明「模拟制作，结果为示例图片」，避免让用户误以为示例图由上传内容加工而成。
+验收时应能在离线运行的已构建容器中加载全部本地资源。制作按位置读取真实上传图，居中裁切并合成为 1200 × 1500 JPEG。保留模拟延时和指定阶段失败入口。
 
 ## 4. Creation · 详情、上传与提交（R-03、R-04）
 
@@ -61,18 +63,22 @@ Each slot supports preview, replacement and removal. Submission requires a compl
 
 ## 5. Job Lifecycle · 后台行为（R-04 至 R-06）
 
-Jobs advance through three observable stages without a connected client. A failure stops execution at that stage. Reads never advance a job or alter a terminal state.
+Jobs advance through seven observable stages without a connected client. A failure stops execution at that stage. Reads never advance a job or alter a terminal state.
 
 | 服务端状态 | 卡片显示 | 用户可观察的事实 |
 | --- | --- | --- |
 | `QUEUED` | 等待处理 | 已有任务 ID、模板名和创建时间，尚未进入第一步 |
-| `RUNNING / CHECK` | 处理中 · 1/3 素材检查 | 后台读取任务关联的真实素材，确认仍可使用 |
-| `RUNNING / GENERATE` | 处理中 · 2/3 模拟生成 | 模拟耗时，选择对应模板的结果样图 |
-| `RUNNING / FINALIZE` | 处理中 · 3/3 结果整理 | 将样图准备为该任务可读取的结果 |
+| `RUNNING / CHECK` | 处理中 · 1/7 素材检查 | 后台读取任务关联的真实素材，确认仍可使用 |
+| `RUNNING / PREPARE` | 处理中 · 2/7 图片解码 | 按需采样读取每个位置 |
+| `RUNNING / LAYOUT` | 处理中 · 3/7 版式编排 | 确定裁切区域、间距和模板颜色 |
+| `RUNNING / GENERATE` | 处理中 · 4/7 画面合成 | 绘制有序照片和模板装饰 |
+| `RUNNING / ENCODE` | 处理中 · 5/7 JPEG 编码 | 导出 JPEG 字节 |
+| `RUNNING / VERIFY` | 处理中 · 6/7 成品校验 | 回读并核对成品尺寸 |
+| `RUNNING / FINALIZE` | 处理中 · 7/7 结果整理 | 原子发布并保存结果引用 |
 | `SUCCEEDED` | 制作成功 | 可点缩略图查看大图，刷新和重复查询仍为成功 |
 | `FAILED` | 制作失败 | 展示失败时的阶段及易懂原因，无成功图，无后续步骤 |
 
-默认单个执行器排队，三步各模拟 3 秒。支持按任务调整耗时、指定任一步稳定失败。每步独立保存进度，即使轮询未采到短暂阶段也能核查执行记录。页面关闭、没有轮询或切换身份均不终止后台任务。进程被重启属于另一种情况，见[中断处理](docs/Development.md#restart)。
+默认单个执行器排队，七步各模拟 3 秒。支持按任务调整耗时、指定任一步稳定失败。每步独立保存进度，即使轮询未采到短暂阶段也能核查执行记录。页面关闭、没有轮询或切换身份均不终止后台任务。进程被重启属于另一种情况，见[中断处理](docs/Development.md#restart)。
 
 ## 6. Monitoring and Personal History · 跟踪与历史（R-07 至 R-10）
 
@@ -82,6 +88,8 @@ Track each pending job independently. Keep the last known state during read erro
 - 制作页与历史页自动跟踪所有未完成任务。某项结束立即停止对它的自动查询，最后一项结束后无定时查询。离开相关页面释放跟踪资源。再次进入重新读取服务端历史。
 - 单个查询超时或服务异常仅在对应卡片提示「状态暂时无法更新」和「重新查询」，保留上次数据，其他卡继续。重查成功后按最新状态恢复跟踪或停止。仅服务端返回 `FAILED` 才呈现制作失败。
 - 历史加载失败显示重试，已显示的记录保留。允许手动刷新。成功图片读取失败提供「重新加载图片」，不改变任务结论。预览可关闭并返回原卡。历史支持加载更多。刷新后即使活跃项位于后续页，也要立即展示并跟踪。
+- 已登录账号通过持久化身份找回历史，登录和退出同步同源标签页。账号、访客档案各自独立，作品不会自动迁移。两个演示账号的密码公开，应在登录和上传前提示共享风险。
+- 等待任务显示前方任务数。展开流程可查看数据库事件和实际用时，旧任务按原事件展示。只有成功任务支持下载，勾选 1–20 项可一次导出 ZIP。任何一项越权、未完成或丢失都应整批拒绝。
 - A 和 B 各有独立的匿名凭据。刷新恢复当前身份，关页后同一浏览器可重新选择原身份。切换时清除原身份素材、历史、结果预览和提示。知道他人的任务 ID、文件 ID 或结果路径也无法读取或使用。档案到期或凭据被清除后无法找回旧身份，需明确提示后再建立新档案。
 
 ## 7. Interface and Accessibility · 界面与可用性（R-11）
@@ -109,6 +117,6 @@ CI must check both applications. The final submission must include reproducible 
 | R-13 | 完整源码、版本与锁文件、结构和种子数据、素材、CI、README 齐备。写明身份、模拟、限制、投入、AI 和来源，可提交可读源码仓库、本地项目目录或源码压缩包，按约定渠道与日期交付 |
 | R-14 | 优先实现容器一键启动和自动初始化。若最终缺失，明确说明并提供等价的容器准备、启动、连接和初始化步骤 |
 
-**本期范围外**　真实 AI、支付与积分、会员订阅、复杂模板管理、第三方登录、密码重置、国际化、视频处理、下载、删除、重新制作入口、跨区域部署和集群运维。无需精确百分比、随机失败、自动重试、断点续跑、重启后自动恢复执行、端到端浏览器测试或公网发布。参考图中未实现的额外按钮不设置无效入口。
+**本期范围外**　真实 AI、支付与积分、会员订阅、复杂模板管理、第三方登录、密码重置、国际化、视频处理、删除、重新制作入口、跨区域部署和集群运维。无需精确百分比、随机失败、自动重试、断点续跑、重启后自动恢复执行、端到端浏览器测试或公网发布。参考图中未实现的额外按钮不设置无效入口。
 
 通过条件按 [R-01 至 R-14 验收矩阵](docs/Acceptance.md) 逐项核对。仅有设计、源码已实现、运行已验证是不同状态，交付前分别记录。
