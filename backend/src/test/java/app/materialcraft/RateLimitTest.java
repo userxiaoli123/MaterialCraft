@@ -5,8 +5,6 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.jayway.jsonpath.JsonPath;
-import jakarta.servlet.http.Cookie;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
@@ -87,43 +85,14 @@ class RateLimitTest {
   @Test
   void routeTemplateSharesQuotaAcrossTaskIds() throws Exception {
     String ip = "198.51.100.20";
-    var created =
-        mvc.perform(
-                post("/api/v1/identities")
-                    .header("Origin", "http://localhost:3000")
-                    .header("X-Profile", "A")
-                    .header("X-MC-Client-IP", ip)
-                    .contentType("application/json")
-                    .content("{}"))
-            .andExpect(status().isCreated())
-            .andReturn()
-            .getResponse();
-    Cookie cookie = created.getCookie("mc_a");
-    assertNotNull(cookie);
-    String userId = JsonPath.read(created.getContentAsString(), "$.id");
-
-    mvc.perform(
-            get("/api/v1/tasks/task-one")
-                .cookie(cookie)
-                .header("X-Profile", "A")
-                .header("X-Expected-User", userId)
-                .header("X-MC-Client-IP", ip))
-        .andExpect(status().isNotFound())
-        .andExpect(header().string("X-RateLimit-Limit", "2"));
-    mvc.perform(
-            get("/api/v1/tasks/task-two")
-                .cookie(cookie)
-                .header("X-Profile", "A")
-                .header("X-Expected-User", userId)
-                .header("X-MC-Client-IP", ip))
-        .andExpect(status().isNotFound());
-    mvc.perform(
-            get("/api/v1/tasks/task-three")
-                .cookie(cookie)
-                .header("X-Profile", "A")
-                .header("X-Expected-User", userId)
-                .header("X-MC-Client-IP", ip))
-        .andExpect(status().isTooManyRequests());
+    for (int i = 0; i < 3; i++) {
+      mvc.perform(
+              get("/api/v1/tasks/task-" + i)
+                  .header("X-Profile", "USER")
+                  .header("X-MC-Client-IP", ip))
+          .andExpect(status().is(i < 2 ? 401 : 429))
+          .andExpect(header().string("X-RateLimit-Limit", "2"));
+    }
   }
 
   @Test

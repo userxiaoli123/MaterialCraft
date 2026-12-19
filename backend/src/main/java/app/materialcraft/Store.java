@@ -13,22 +13,13 @@ interface Store {
           + " VALUES(#{id},#{hash},UTC_TIMESTAMP(3),#{expiry})")
   void createPerson(String id, byte[] hash, Instant expiry);
 
-  @Select(
-      "SELECT id,expires_at,NULL AS username,NULL AS display_name,FALSE AS demo FROM app_user WHERE"
-          + " token_hash=#{hash} AND expires_at>UTC_TIMESTAMP(3) AND revoked_at IS NULL")
-  Person person(byte[] hash);
+  String SHARED = "a.demo=TRUE AND a.username IN ('demo01','demo02')";
 
   @Select(
-      "SELECT user_id,username,display_name,salt,password_hash,demo FROM member_account WHERE"
-          + " username=#{name}")
+      "SELECT user_id,username,display_name,salt,password_hash,demo FROM member_account a WHERE"
+          + " username=#{name} AND "
+          + SHARED)
   Account account(String name);
-
-  @Insert(
-      """
-      INSERT INTO member_account(user_id,username,display_name,salt,password_hash)
-      VALUES(#{userId},#{username},#{displayName},#{salt},#{passwordHash})
-      """)
-  void register(Account account);
 
   @Insert("INSERT INTO login_session VALUES(#{hash},#{owner},#{expiry})")
   void openSession(byte[] hash, String owner, Instant expiry);
@@ -45,9 +36,10 @@ interface Store {
       FROM login_session s JOIN member_account a ON s.user_id=a.user_id
       JOIN app_user u ON u.id=s.user_id
       WHERE s.token_hash=#{hash} AND s.expires_at>UTC_TIMESTAMP(3)
-        AND u.revoked_at IS NULL AND (#{demos} OR NOT a.demo)
-      """)
-  Person session(byte[] hash, boolean demos);
+        AND u.revoked_at IS NULL AND
+      """
+          + SHARED)
+  Person session(byte[] hash);
 
   @Select(
       """

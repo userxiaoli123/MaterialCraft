@@ -10,7 +10,6 @@ import java.util.concurrent.Semaphore;
 import javax.crypto.SecretKeyFactory;
 import javax.crypto.spec.PBEKeySpec;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.ResponseCookie;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -40,23 +39,23 @@ class Identity {
     this.tx = tx;
   }
 
-  private String cookie(HttpServletRequest req) {
-    if (!"GET".equals(req.getMethod()) && !origin.equals(req.getHeader("Origin")))
-      throw new Problem(403, "ORIGIN_DENIED", "访问来源不匹配");
-    return switch (Objects.toString(req.getHeader("X-Profile"), "")) {
-      case "A" -> "mc_a";
-      case "B" -> "mc_b";
-      case "USER" -> MEMBER;
-      default -> throw Problem.invalid();
-    };
+  // Only the local HTTP deployment accepts the other loopback spelling, on the same port.
+  private boolean trusted(String source) {
+    if (origin.equals(source)) return true;
+    if (secure || !origin.matches("http://(localhost|127[.]0[.]0[.]1):[0-9]+")) return false;
+    String port = origin.substring(origin.lastIndexOf(':'));
+    return ("http://localhost" + port).equals(source) || ("http://127.0.0.1" + port).equals(source);
+  }
+
+  private void checkWrite(HttpServletRequest req) {
+    if (!trusted(req.getHeader("Origin")))
+      throw new Problem(403, "ORIGIN_DENIED", "访问地址不匹配，请从配置的站点地址打开");
   }
 
   private Person find(HttpServletRequest req) {
-    String name = cookie(req);
-    Cookie cookie = WebUtils.getCookie(req, name);
-    if (cookie == null) return null;
-    byte[] digest = hash(cookie.getValue());
-    return name.equals(MEMBER) ? db.session(digest, demos) : db.person(digest);
+    if (!"GET".equals(req.getMethod())) checkWrite(req);
+    Cookie cookie = WebUtils.getCookie(req, MEMBER);
+    return !demos || cookie == null ? null : db.session(hash(cookie.getValue()));
   }
 
   private byte[] bytes(int length) {
@@ -82,22 +81,6 @@ class Identity {
             .toString());
   }
 
-  @PostMapping("/identities")
-  Person create(
-      HttpServletRequest req, HttpServletResponse res, @RequestBody Map<String, Object> body) {
-    String name = cookie(req);
-    if (name.equals(MEMBER) || !body.isEmpty()) throw Problem.invalid();
-    Person current = find(req);
-    if (current != null) return current;
-    String token = token();
-    Duration ttl = Duration.ofDays(30);
-    Person person = new Person(id(), Instant.now().plus(ttl), null, null, false);
-    db.createPerson(person.id(), hash(token), person.expiresAt());
-    issue(res, name, token, ttl);
-    res.setStatus(201);
-    return person;
-  }
-
   record Credentials(String username, String password) {}
 
   private byte[] derive(String password, byte[] salt) {
@@ -113,60 +96,38 @@ class Identity {
     }
   }
 
+  record Options(boolean demos, Person person) {}
+
   @GetMapping("/auth/options")
-  Map<String, Boolean> options() {
-    return Map.of("demos", demos);
+  Options options(HttpServletRequest req) {
+    return new Options(demos, find(req));
   }
 
   @PostMapping("/auth/login")
   Person login(HttpServletRequest req, HttpServletResponse res, @RequestBody Credentials body) {
-    return authenticate(req, res, body, false);
-  }
-
-  @PostMapping("/auth/register")
-  Person register(HttpServletRequest req, HttpServletResponse res, @RequestBody Credentials body) {
-    return authenticate(req, res, body, true);
-  }
-
-  private Person authenticate(
-      HttpServletRequest req, HttpServletResponse res, Credentials body, boolean register) {
-    if (!cookie(req).equals(MEMBER)
+    checkWrite(req);
+    if (!"USER".equals(req.getHeader("X-Profile"))
         || body.username() == null
         || body.password() == null
-        || !body.username().matches("[A-Za-z0-9_]{4,32}")
+        || body.username().length() > 32
         || body.password().length() > 128) throw Problem.invalid();
-    String name = body.username().toLowerCase(Locale.ROOT);
-    if (register && (body.password().strip().length() < 12 || name.startsWith("demo")))
-      throw new Problem(400, "INVALID_ACCOUNT", "账号不能以 demo 开头，密码至少 12 位");
-    Account existing = register ? null : db.account(name);
-    byte[] salt = existing == null ? bytes(16) : existing.salt();
-    byte[] digest = derive(body.password(), salt);
-    if (!register
-        && (existing == null
-            || !MessageDigest.isEqual(existing.passwordHash(), digest)
-            || (existing.demo() && !demos))) throw invalidLogin();
-    Account account = register ? new Account(id(), name, name, salt, digest, false) : existing;
+    if (!demos) throw invalidLogin();
+    Account account = db.account(body.username().toLowerCase(Locale.ROOT));
+    if (account == null
+        || !MessageDigest.isEqual(account.passwordHash(), derive(body.password(), account.salt())))
+      throw invalidLogin();
     String token = token();
     Duration ttl = Duration.ofHours(12);
-    Person person;
-    try {
-      person =
-          tx.execute(
-              status -> {
-                if (register) {
-                  db.createPerson(account.userId(), bytes(32), Instant.now());
-                  db.register(account);
-                }
-                Cookie previous = WebUtils.getCookie(req, MEMBER);
-                if (previous != null) db.revoke(hash(previous.getValue()));
-                db.openSession(hash(token), account.userId(), Instant.now().plus(ttl));
-                Person current = db.session(hash(token), demos);
-                if (current == null) throw invalidLogin();
-                return current;
-              });
-    } catch (DuplicateKeyException e) {
-      throw new Problem(409, "ACCOUNT_EXISTS", "该账号已被使用");
-    }
+    Person person =
+        tx.execute(
+            status -> {
+              Cookie previous = WebUtils.getCookie(req, MEMBER);
+              if (previous != null) db.revoke(hash(previous.getValue()));
+              db.openSession(hash(token), account.userId(), Instant.now().plus(ttl));
+              Person current = db.session(hash(token));
+              if (current == null) throw invalidLogin();
+              return current;
+            });
     issue(res, MEMBER, token, ttl);
     return person;
   }
@@ -177,7 +138,6 @@ class Identity {
 
   @PostMapping("/auth/logout")
   Map<String, Boolean> logout(HttpServletRequest req, HttpServletResponse res) {
-    if (!cookie(req).equals(MEMBER)) throw Problem.invalid();
     owner(req);
     db.revoke(hash(WebUtils.getCookie(req, MEMBER).getValue()));
     issue(res, MEMBER, "", Duration.ZERO);
@@ -191,8 +151,8 @@ class Identity {
 
   @GetMapping("/me")
   Person me(HttpServletRequest req) {
-    Person p = find(req);
-    if (p == null) throw new Problem(401, "UNAUTHORIZED", "身份已失效，请重新登录或选择访客档案");
+    Person p = "USER".equals(req.getHeader("X-Profile")) ? find(req) : null;
+    if (p == null) throw new Problem(401, "UNAUTHORIZED", "请选择测试账号登录");
     return p;
   }
 

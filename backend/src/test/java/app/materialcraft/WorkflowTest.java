@@ -28,6 +28,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 @SpringBootTest(
     properties = {
       "craft.scan=false",
+      "RATE_IDENTITIES=100",
       "DEMO_ACCOUNTS=true",
       "DEMO_ENABLED=true",
       "COOKIE_SECURE=false",
@@ -249,33 +250,29 @@ class WorkflowTest {
 
   @Test
   void cookiesOriginAndPrivateRoutes() throws Exception {
-    mvc.perform(
-            post("/api/v1/identities")
-                .header("X-Profile", "A")
-                .contentType("application/json")
-                .content("{}"))
-        .andExpect(status().isForbidden());
-    var response =
-        mvc.perform(
-                post("/api/v1/identities")
-                    .header("X-Profile", "A")
-                    .header("Origin", "http://localhost:3000")
-                    .contentType("application/json")
-                    .content("{}"))
-            .andExpect(status().isCreated())
-            .andExpect(jsonPath("$.token").doesNotExist())
-            .andReturn()
-            .getResponse();
-    var cookie = response.getCookie("mc_a");
-    assertTrue(cookie.isHttpOnly());
-    mvc.perform(get("/api/v1/tasks").cookie(cookie).header("X-Profile", "B"))
+    for (String origin :
+        List.of(
+            "http://localhost:3000",
+            "http://127.0.0.1:3000",
+            "http://127.0.0.1:3001",
+            "https://example.org",
+            "null")) {
+      boolean allowed = origin.endsWith(":3000");
+      mvc.perform(
+              post("/api/v1/auth/login")
+                  .header("X-Profile", "USER")
+                  .header("Origin", origin)
+                  .contentType("application/json")
+                  .content(
+                      JSON.writeValueAsBytes(new Identity.Credentials("demo01", "CraftDemo01"))))
+          .andExpect(status().is(allowed ? 200 : 403))
+          .andExpect(jsonPath("$.token").doesNotExist());
+    }
+    mvc.perform(get("/api/v1/auth/options"))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.person").doesNotExist());
+    mvc.perform(get("/api/v1/tasks").header("X-Profile", "USER"))
         .andExpect(status().isUnauthorized());
-    mvc.perform(
-            get("/api/v1/tasks")
-                .cookie(cookie)
-                .header("X-Profile", "A")
-                .header("X-Expected-User", owner))
-        .andExpect(status().isConflict());
     mvc.perform(get("/api/v1/templates/demo-frame"))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.acceptedMimeTypes[0]").value("image/png"));
@@ -361,43 +358,60 @@ class WorkflowTest {
   }
 
   @Test
-  void registeredAccountsKeepTheirOwnerAcrossLogins() throws Exception {
-    String name = "user_" + id().substring(0, 8);
-    String password = id();
-    mvc.perform(credentials("register", name, "short")).andExpect(status().isBadRequest());
-    var first =
-        mvc.perform(credentials("register", name, password))
-            .andExpect(status().isOk())
-            .andExpect(jsonPath("$.demo").value(false))
-            .andReturn()
-            .getResponse();
-    String userId = JSON.readTree(first.getContentAsByteArray()).get("id").asText();
-    mvc.perform(credentials("register", name, password)).andExpect(status().isConflict());
-    mvc.perform(credentials("login", name.toUpperCase(Locale.ROOT), password))
-        .andExpect(status().isOk())
-        .andExpect(jsonPath("$.id").value(userId));
-    sql.update("UPDATE login_session SET expires_at=UTC_TIMESTAMP(3) WHERE user_id=?", userId);
-    mvc.perform(get("/api/v1/me").cookie(first.getCookie("mc_user")).header("X-Profile", "USER"))
-        .andExpect(status().isUnauthorized());
+  void onlyTwoSharedAccountsCanOpenOrRestoreSessions() throws Exception {
+    mvc.perform(credentials("register", "another", id())).andExpect(status().isNotFound());
+    mvc.perform(post("/api/v1/identities").contentType("application/json").content("{}"))
+        .andExpect(status().isNotFound());
+    String name = "old_" + id().substring(0, 8);
+    sql.update(
+        "INSERT INTO member_account(user_id,username,display_name,salt,password_hash,demo) SELECT"
+            + " ?,?,?,salt,password_hash,TRUE FROM member_account WHERE username='demo01'",
+        owner,
+        name,
+        name);
+    mvc.perform(credentials("login", name, "CraftDemo01")).andExpect(status().isUnauthorized());
+    db.openSession(hash(sessionToken), owner, Instant.now().plusSeconds(60));
+    mvc.perform(asMember(get("/api/v1/me"))).andExpect(status().isUnauthorized());
+    owner = db.account("demo01").userId();
+    sessionToken = id();
+    db.openSession(hash(sessionToken), owner, Instant.now().minusSeconds(30));
+    mvc.perform(asMember(get("/api/v1/me"))).andExpect(status().isUnauthorized());
+    db.revoke(hash(sessionToken));
   }
 
-  private MockHttpServletRequestBuilder asGuest(MockHttpServletRequestBuilder request) {
+  private String sessionToken = id();
+
+  private void signInAs(String name) {
+    owner = db.account(name).userId();
+    sessionToken = id();
+    db.openSession(hash(sessionToken), owner, Instant.now().plusSeconds(60));
+  }
+
+  private MockHttpServletRequestBuilder asMember(MockHttpServletRequestBuilder request) {
     return request
         .header("Origin", "http://localhost:3000")
-        .header("X-Profile", "A")
-        .cookie(new jakarta.servlet.http.Cookie("mc_a", owner))
+        .header("X-Profile", "USER")
+        .cookie(new jakarta.servlet.http.Cookie("mc_user", sessionToken))
         .header("X-Expected-User", owner);
   }
 
   private MockHttpServletRequestBuilder archive(List<String> ids) throws Exception {
-    return asGuest(post("/api/v1/tasks/archive"))
+    return asMember(post("/api/v1/tasks/archive"))
         .contentType("application/json")
         .content(JSON.writeValueAsBytes(new Api.Selection(ids)));
   }
 
   @Test
   void privateTimelineAndArchiveRequireTheEntireSelectionToBeReadyAndOwned() throws Exception {
-    sql.update("UPDATE app_user SET token_hash=? WHERE id=?", hash(owner), owner);
+    signInAs("demo01");
+    var stats = db.stats(owner);
+    var pet = media.template("demo-pet");
+    var file =
+        media.upload(
+            owner,
+            pet,
+            new MockMultipartFile("file", "pet.jpg", "image/jpeg", media.sample(pet.id())));
+    order = new Order(pet.id(), List.of(file.id()));
     Task a = enqueue(null), b = enqueue(null);
     worker.process(a);
     mvc.perform(archive(List.of(a.id, b.id))).andExpect(status().isConflict());
@@ -406,16 +420,16 @@ class WorkflowTest {
     mvc.perform(archive(java.util.stream.Stream.generate(Models::id).limit(21).toList()))
         .andExpect(status().isBadRequest());
     worker.process(b);
-    mvc.perform(asGuest(get("/api/v1/profile")))
+    mvc.perform(asMember(get("/api/v1/profile")))
         .andExpect(status().isOk())
-        .andExpect(jsonPath("$.total").value(2))
-        .andExpect(jsonPath("$.succeeded").value(2));
-    mvc.perform(asGuest(get("/api/v1/tasks/" + a.id + "/events")))
+        .andExpect(jsonPath("$.total").value(stats.total() + 2))
+        .andExpect(jsonPath("$.succeeded").value(stats.succeeded() + 2));
+    mvc.perform(asMember(get("/api/v1/tasks/" + a.id + "/events")))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$[7].stage").value("FINALIZE"))
         .andExpect(jsonPath("$[8].status").value("SUCCEEDED"));
     var single =
-        mvc.perform(asGuest(get("/api/v1/tasks/" + a.id + "/result?download=true")))
+        mvc.perform(asMember(get("/api/v1/tasks/" + a.id + "/result?download=true")))
             .andExpect(status().isOk())
             .andExpect(header().exists("Content-Disposition"))
             .andReturn()
@@ -434,10 +448,10 @@ class WorkflowTest {
       assertArrayEquals(single, zip.readAllBytes());
       assertNull(zip.getNextEntry());
     }
-    owner = id();
-    db.createPerson(owner, hash(owner), Instant.now().plusSeconds(60));
-    mvc.perform(asGuest(get("/api/v1/tasks/" + a.id + "/events"))).andExpect(status().isNotFound());
-    mvc.perform(asGuest(get("/api/v1/tasks/" + a.id + "/result?download=true")))
+    signInAs("demo02");
+    mvc.perform(asMember(get("/api/v1/tasks/" + a.id + "/events")))
+        .andExpect(status().isNotFound());
+    mvc.perform(asMember(get("/api/v1/tasks/" + a.id + "/result?download=true")))
         .andExpect(status().isNotFound());
     mvc.perform(archive(List.of(a.id, b.id)))
         .andExpect(status().isNotFound())

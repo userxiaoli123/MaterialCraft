@@ -64,11 +64,7 @@ class RateLimits implements WebMvcConfigurer, HandlerInterceptor {
         Map.of(
             "POST /api/v1/auth/login",
             identities,
-            "POST /api/v1/auth/register",
-            identities,
             "POST /api/v1/tasks/archive",
-            identities,
-            "POST /api/v1/identities",
             identities,
             "POST /api/v1/assets",
             upload,
